@@ -103,7 +103,10 @@ Set these in **Vercel → Project `automail` → Settings → Environment Variab
 | `ACCESS_TOKEN_SECRET` | random ≥ 32 chars | `openssl rand -hex 48` |
 | `TOKEN_ENCRYPTION_KEY` | 64 hex chars (or base64 of 32 bytes) | `openssl rand -hex 32`; encrypts Gmail refresh tokens |
 | `CRON_SECRET` | random ≥ 32 chars | `openssl rand -hex 48`; Vercel Cron sends it as `Authorization: Bearer <CRON_SECRET>` to `/api/v1/reply-agent/cron`. Without it the route fails closed with `503 CRON_NOT_CONFIGURED` |
-| `DEMO_MODE` | `true` | Enables the disposable demo Gmail mailbox and demo account (explicitly opted in for this hosted demo) |
+| `GOOGLE_CLIENT_ID` | Google OAuth 2.0 Web client ID | Enables real Gmail OAuth (`/health` → `gmailOAuth: true`, `/gmail/status` → `oauthConfigured: true`). The original client was deleted; the new client has both the local and production redirect URIs registered |
+| `GOOGLE_CLIENT_SECRET` | Google OAuth 2.0 client secret | Sensitive env var; same OAuth client as `GOOGLE_CLIENT_ID` |
+| `GOOGLE_REDIRECT_URI` | `https://automail-cyan.vercel.app/api/v1/gmail/callback` | Must exactly match an **Authorized redirect URI** on the OAuth client |
+| `DEMO_MODE` | `true` | Enables the disposable demo Gmail mailbox and demo account (explicitly opted in for this hosted demo); real Gmail connect works alongside the demo mailbox |
 | `AI_DEMO_FALLBACK` | `true` | Allows deterministic AI fallback when `GROQ_API_KEY` is empty |
 | `WEB_URL` | `https://automail-cyan.vercel.app` | Used for links and the origin guard |
 | `API_URL` | `https://automail-cyan.vercel.app` | Public API origin (same origin as the SPA) |
@@ -119,7 +122,7 @@ Set these in **Vercel → Project `automail` → Settings → Environment Variab
 | --- | --- |
 | `GROQ_API_KEY`, `GROQ_MODEL` | Real AI (`openai/gpt-oss-20b` by default; `openai/gpt-oss-120b` also verified). Set `AI_DEMO_FALLBACK=false` and `DEMO_MODE=false` for a real workspace |
 | `GROQ_BASE_URL` | Optional override of the Groq API base URL (proxy/gateway). Leave empty to use Groq's default endpoint |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | Real Gmail OAuth. Redirect URI: `https://automail-cyan.vercel.app/api/v1/gmail/callback`. Without these `/health` reports `gmailOAuth: false` |
+| Google OAuth consent screen | Google OAuth credentials are already set in production; to complete a real Gmail connect, add your Google account under **OAuth consent screen → Audience / Test users** or publish the app (unverified apps return `403 access_denied`) and keep the Gmail API enabled |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM` | Real transactional email (verification, password reset) |
 | `REDIS_URL` | Only if you point the function at an external Redis; the deployment works without it |
 | `GOOGLE_PUBSUB_TOPIC`, `GOOGLE_PUBSUB_AUDIENCE`, `GOOGLE_WEBHOOK_SECRET` | Gmail push notifications (needs a worker to consume `gmail-sync`) |
@@ -166,6 +169,9 @@ vercel env pull .env.local --environment production
 vercel env add ACCESS_TOKEN_SECRET production --value "<48-byte hex>" --sensitive --yes
 vercel env add TOKEN_ENCRYPTION_KEY production --value "<64 hex chars>" --sensitive --yes
 vercel env add CRON_SECRET production --value "<48-byte hex>" --sensitive --yes
+vercel env add GOOGLE_CLIENT_ID production --value "<google client id>.apps.googleusercontent.com" --sensitive --yes
+vercel env add GOOGLE_CLIENT_SECRET production --value "<google client secret>" --sensitive --yes
+vercel env add GOOGLE_REDIRECT_URI production --value "https://automail-cyan.vercel.app/api/v1/gmail/callback" --yes
 vercel env add DEMO_MODE production --value "true" --yes
 vercel env add AI_DEMO_FALLBACK production --value "true" --yes
 vercel env add WEB_URL production --value "https://automail-cyan.vercel.app" --yes
@@ -178,6 +184,11 @@ vercel env add GMAIL_DAILY_SEND_LIMIT production --value "400" --yes
 ```
 
 Use the final production origin (your `.vercel.app` alias or custom domain) for `WEB_URL`, `API_URL`, and `CORS_ORIGINS`. If you change the origin later, update all three and redeploy.
+
+For real Gmail OAuth (already enabled in the hosted deployment): create an **OAuth client ID → Web application** in Google Cloud Console, enable the **Gmail API**, add your Google account as an OAuth **test user** (or publish the consent screen), and register both redirect URIs on the client:
+
+- `http://localhost:4000/api/v1/gmail/callback` (local)
+- `https://automail-cyan.vercel.app/api/v1/gmail/callback` (production)
 
 ---
 
@@ -261,10 +272,10 @@ curl -s https://automail-cyan.vercel.app/api/v1/health
 curl -s https://automail-cyan.vercel.app/api/v1/ready
 ```
 
-Expected (demo deployment, no Redis/Groq/Google credentials):
+Expected (hosted demo: no Redis/Groq credentials; Google OAuth enabled):
 
 ```json
-{"success":true,"message":"AutoMail API is running","data":{"status":"ok","service":"automail-api","version":"1.0.0","features":{"demoMode":true,"gmailOAuth":false,"groqAi":false,"aiDemoFallback":true,"pubsub":false,"smtp":false,"localMailbox":false,"replyAgent":true}}}
+{"success":true,"message":"AutoMail API is running","data":{"status":"ok","service":"automail-api","version":"1.0.0","features":{"demoMode":true,"gmailOAuth":true,"groqAi":false,"aiDemoFallback":true,"pubsub":false,"smtp":false,"localMailbox":false,"replyAgent":true}}}
 {"success":true,"message":"AutoMail API is ready","data":{"ready":true,"checks":{"database":true,"redis":false}}}
 ```
 
@@ -340,6 +351,9 @@ vercel deploy --prod --yes
 | Local Groq run fails with `json_validate_failed` / `AI_PROVIDER_ERROR` on `gpt-oss` models | Hidden reasoning tokens consumed the completion budget | Update to the current `callAiJson` (sends `reasoning_effort: "low"`, retries incomplete JSON with a larger budget). If you set a custom `GROQ_MODEL`, confirm it is a valid Groq model id |
 | AI returns `mode: demo` / `model: demo-local` | No `GROQ_API_KEY`, demo fallback enabled | Expected for the demo deployment; add `GROQ_API_KEY`, set `AI_DEMO_FALLBACK=false`, `DEMO_MODE=false` for real AI |
 | `gmailOAuth: false` in `/health` | Google OAuth credentials not set | Add `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` (and configure the Google Cloud OAuth consent screen/test users) |
+| Gmail connect shows Google `Error 400: redirect_uri_mismatch` | The callback URL used by the deployment is not registered on the OAuth client | Add the exact URI to **Authorized redirect URIs** — local `http://localhost:4000/api/v1/gmail/callback`, production `https://automail-cyan.vercel.app/api/v1/gmail/callback` — save and retry after a minute |
+| Gmail connect shows Google `OAuth client was deleted` (`deleted_client`) | The `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` belong to a deleted Google Cloud OAuth client | Create a new Web application OAuth client, update `.env` and the Vercel env vars, redeploy, and register both redirect URIs |
+| Gmail consent shows `403 access_denied` after choosing an account | The Google Cloud OAuth consent screen is in **Testing** mode and the account is not a test user (or the app is unverified) | Add the Gmail address under **OAuth consent screen → Audience / Test users**, or publish the app |
 | Demo seed creates nothing | `NODE_ENV=production` without `DEMO_MODE=true` | Run seed with `DEMO_MODE=true` in the environment (see §4) |
 | `prisma generate` fails on Windows with `EPERM ... query_engine-windows.dll.node` | Dev API/worker is holding the engine DLL | Stop `npm run dev` processes, then regenerate |
 | `vercel env add` prints `The environment argument is deprecated` | CLI now expects `--environment` | Harmless warning; command still succeeds. Use `vercel env add NAME production --value V --yes` |
@@ -350,7 +364,7 @@ vercel deploy --prod --yes
 
 A repeatable smoke check is to:
 
-1. `GET /api/v1/health` → `200`, `demoMode: true`, `replyAgent: true`.
+1. `GET /api/v1/health` → `200`, `demoMode: true`, `gmailOAuth: true`, `replyAgent: true`; `GET /api/v1/gmail/status` → `oauthConfigured: true`.
 2. `GET /api/v1/ready` → `200`, `database: true`.
 3. `POST /api/v1/auth/login` with the demo credentials → `200`, access token returned, `automail_refresh` cookie with `HttpOnly; Secure; SameSite=Lax`.
 4. `POST /api/v1/auth/refresh` with the cookie and `Origin: https://automail-cyan.vercel.app` → `200`; with a foreign `Origin` → `403`.
@@ -359,7 +373,8 @@ A repeatable smoke check is to:
 7. `POST /api/v1/reply-agent/scan` then `POST /api/v1/reply-agent/process` → processed logs, pending approvals, alerts.
 8. `GET /api/v1/reply-agent/logs/export.csv` → `text/csv` with the 14-column header (`received_at,sender,sender_name,subject,category,language,status,skip_reason,needs_reply,alert,alert_acknowledged_at,draft_status,summary,processed_at`).
 9. `GET /api/v1/reply-agent/cron` without a header → `401 UNAUTHORIZED`; with a wrong bearer token → `401 UNAUTHORIZED`; with `Authorization: Bearer <CRON_SECRET>` → `200` with `{ picked, processed, skipped, failed, deferred, pending }` (no pending logs → all zeros; the route still executes).
-10. Browser checks (Chrome, Playwright): login → dashboard → Approvals → Alerts → Email Log → FAQ → Inbox in light and dark themes, at 1440 px, 820 px and 360 px with no horizontal overflow.
+10. `GET /api/v1/gmail/connect` (authenticated) → `200` with `{ url, state, expiresInSeconds }`; opening `url` in a browser redirects to Google sign-in (not `deleted_client` or `redirect_uri_mismatch`), and completing consent connects the mailbox.
+11. Browser checks (Chrome, Playwright): login → dashboard → Approvals → Alerts → Email Log → FAQ → Inbox in light and dark themes, at 1440 px, 820 px and 360 px with no horizontal overflow.
 
 The production verification performed for this delivery is summarised in [`QUALITY_GATE_REPORT.md`](../QUALITY_GATE_REPORT.md).
 

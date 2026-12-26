@@ -92,12 +92,13 @@ If the local database was seeded before FAQs existed, run `npm run db:seed` agai
 | API | Single serverless function `api/index.js` (Express app) rewritten from `/api/*` |
 | Database | Neon Postgres (`automail-db` integration, pooled `DATABASE_URL`) |
 | AI | Deterministic demo fallback (`DEMO_MODE=true`, `AI_DEMO_FALLBACK=true`; no `GROQ_API_KEY` on Vercel) |
+| Gmail OAuth | **Enabled** — `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI=https://automail-cyan.vercel.app/api/v1/gmail/callback` are set on Vercel (sensitive) and the callback is registered on the Google Cloud OAuth client; `/health` reports `gmailOAuth: true` |
 | Scheduler | Vercel Cron daily at `04:00 UTC` → `GET /api/v1/reply-agent/cron` with `Authorization: Bearer <CRON_SECRET>`; **Scan inbox** / **Process queued** also work on demand |
 | Demo login | `demo@automail.local` / `AutoMailDemo#2026` |
 
-What works on the hosted demo: login/refresh (Secure HttpOnly cookie), the full dashboard, inbox (seeded demo mailbox), Approvals (scan → process → review/edit → approve/reject), Alerts (acknowledge), Email Log (filters, CSV export), FAQs (create/edit/delete), templates, contacts, workflows, campaigns and agents in demo mode.
+What works on the hosted demo: login/refresh (Secure HttpOnly cookie), the full dashboard, inbox (seeded demo mailbox), Approvals (scan → process → review/edit → approve/reject), Alerts (acknowledge), Email Log (filters, CSV export), FAQs (create/edit/delete), templates, contacts, workflows, campaigns and agents in demo mode, plus connecting a real Gmail mailbox from **Settings → Connected Gmail Accounts → Connect Gmail** (the Google account must be added as an OAuth test user or the Google Cloud app published).
 
-What is intentionally limited on Vercel (Hobby plan): there is no Redis or resident BullMQ worker, so scheduled emails, campaigns, follow-ups, automations and Gmail push sync only run when `apps/worker` is hosted separately with Redis; real Gmail OAuth and Groq AI require their credentials as env vars. See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for the full topology, env var table, migration/seed commands and troubleshooting.
+What is intentionally limited on Vercel (Hobby plan): there is no Redis or resident BullMQ worker, so scheduled emails, campaigns, follow-ups, automations and Gmail push sync only run when `apps/worker` is hosted separately with Redis; Groq AI still runs in demo fallback until `GROQ_API_KEY` is added to Vercel. See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for the full topology, env var table, migration/seed commands and troubleshooting.
 
 ## Architecture
 
@@ -272,9 +273,9 @@ node --test --test-concurrency=1 test/<file>.test.js
 ## Known Limitations
 
 - **Hosted demo (Vercel Hobby)** has no Redis or resident BullMQ worker: the reply agent runs via the daily Vercel Cron (`04:00 UTC`) and the on-demand **Scan inbox** / **Process queued** actions; scheduled email, campaigns, follow-ups, automations and Gmail push sync need `apps/worker` hosted with Redis; retention pruning is worker-driven and therefore not automatic on Vercel
-- **Hosted demo credentials**: `GROQ_API_KEY` and Google OAuth credentials are not set on Vercel, so `/health` reports `groqAi: false`, `gmailOAuth: false`, and AI runs in deterministic demo fallback (`model: demo-local`); `DEMO_MODE=true` and `AI_DEMO_FALLBACK=true` are explicit opt-ins for this demo
-- Gmail OAuth/Groq/PubSub require user-supplied credentials (env empty in `.env.example`)
-- Gmail OAuth with an unverified Google Cloud app returns `403 access_denied` until your Google account is added as an OAuth test user (or the app is published); use `DEMO_MODE=true` locally
+- **Hosted demo credentials**: Google OAuth env vars (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`) are set on Vercel so `/health` reports `gmailOAuth: true` and Gmail OAuth authorize URLs reach Google sign-in. `GROQ_API_KEY` is not set on Vercel, so `/health` reports `groqAi: false` and AI runs in deterministic demo fallback (`model: demo-local`); `DEMO_MODE=true` and `AI_DEMO_FALLBACK=true` are explicit opt-ins for this demo
+- Gmail OAuth/Groq/PubSub require user-supplied credentials (env empty in `.env.example`); register the matching redirect URI (`http://localhost:4000/api/v1/gmail/callback` locally, `https://automail-cyan.vercel.app/api/v1/gmail/callback` in production) on the Google Cloud OAuth client
+- Gmail OAuth with an unverified Google Cloud app returns `403 access_denied` until your Google account is added as an OAuth test user (or the app is published); use `DEMO_MODE=true` locally to explore without Google credentials
 - Reply drafts are sent from the connected Gmail account; the demo mailbox simulates sending and records an `EmailSend` row without contacting Gmail
 - FAQs are plain question/answer pairs with keyword matching; there is no vector search
 - Browser notifications require permission and a visible page; alert badges and the bell menu work without them

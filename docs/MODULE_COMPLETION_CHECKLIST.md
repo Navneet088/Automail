@@ -50,7 +50,8 @@ Legend: ✅ delivered and verified · ⚠️ delivered with a documented deploym
 - [x] Pub/Sub webhook with OIDC/shared-secret verification and idempotent event dedup
 - [x] Disposable demo Gmail provider (`DEMO_MODE=true`) with a realistic seeded mailbox (16 messages)
 - [x] `/health` feature flags: `demoMode`, `gmailOAuth`, `groqAi`, `aiDemoFallback`, `pubsub`, `smtp`, `localMailbox`, `replyAgent`
-- [ ] _Caveat:_ live Google OAuth requires an approved/test-user Google Cloud OAuth app (unverified apps return `403 access_denied`); production runs `gmailOAuth: false` by choice
+- [x] Google OAuth configured on local `.env` and Vercel production (`gmailOAuth: true`, `/gmail/status` → `oauthConfigured: true`); authorize URL reaches Google sign-in with the production redirect URI and PKCE `S256`
+- [ ] _Caveat:_ completing consent requires a test-user Google account (OAuth consent screen → Audience / Test users) or a published Google Cloud app — unverified apps return `403 access_denied` after account selection; the consent round-trip itself needs the user's own Google login
 - ➖ Outlook / Microsoft Graph — out of scope (Gmail-first by design)
 
 ## Module 3 — Inbox & email operations ✅

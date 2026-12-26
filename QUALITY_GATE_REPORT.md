@@ -33,16 +33,20 @@ Notable new coverage:
 | Item | Value |
 |---|---|
 | Production URL | <https://automail-cyan.vercel.app> |
-| Latest deployment | `automail-d0ld83je3-navneet-17db.vercel.app` — auto-built from `main` commit `c4a2423` (`READY`, aliased to production, re-verified 16/16 smoke + cron `401`/`200`); supersedes CLI deploy #6 `automail-jkbjgbtpa-navneet-17db` |
+| Verified deployment | CLI deploy #7 `automail-ptsb6e7mn-navneet-17db.vercel.app` (`READY`, aliased) — adds the Google OAuth env vars; later docs-only commits on `main` auto-deploy through the Vercel Git integration. Earlier: `automail-d0ld83je3-navneet-17db` (`c4a2423`), `automail-jkbjgbtpa-navneet-17db` (CLI #6) |
 | Topology | Static Vite SPA (`apps/web/dist`) + serverless Express function `api/index.js` + Neon Postgres |
 | Scheduler | Vercel Cron `0 4 * * *` → `GET /api/v1/reply-agent/cron`, protected by `CRON_SECRET` |
 | AI mode | Deterministic demo fallback (`DEMO_MODE=true`, `AI_DEMO_FALLBACK=true`; no `GROQ_API_KEY` on Vercel) |
+| Gmail OAuth | **Enabled** — new Google OAuth 2.0 Web client (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI=https://automail-cyan.vercel.app/api/v1/gmail/callback` set as sensitive Vercel env vars); both local and production redirect URIs registered on the client |
 
 ### Live API checks
 
 | Check | Result |
 |---|---|
-| `GET /api/v1/health` | ✅ `200`, `demoMode: true`, `gmailOAuth: false`, `groqAi: false`, `aiDemoFallback: true`, `replyAgent: true` |
+| `GET /api/v1/health` | ✅ `200`, `demoMode: true`, `gmailOAuth: true`, `groqAi: false`, `aiDemoFallback: true`, `replyAgent: true` |
+| `GET /api/v1/gmail/status` | ✅ `200`, `oauthConfigured: true`, `demoMode: true`, `pubsubConfigured: false` |
+| Gmail OAuth authorize flow — production | ✅ `GET /api/v1/gmail/connect` returns a Google URL with `redirect_uri=https://automail-cyan.vercel.app/api/v1/gmail/callback` and PKCE `S256`; opening it redirects `302` to `accounts.google.com/v3/signin/identifier` (no `deleted_client`, no `redirect_uri_mismatch`) |
+| Gmail OAuth authorize flow — local | ✅ `GET /api/v1/gmail/connect` returns a Google URL with `redirect_uri=http://localhost:4000/api/v1/gmail/callback`; opening it redirects `302` to `accounts.google.com/v3/signin/identifier` using the new local `.env` client |
 | `GET /api/v1/ready` | ✅ `200`, `database: true`, `redis: false` (expected without Redis) |
 | `GET /api/v1/reply-agent/cron` without auth | ✅ `401 UNAUTHORIZED` |
 | `GET /api/v1/reply-agent/cron` with wrong bearer token | ✅ `401 UNAUTHORIZED` |
@@ -111,6 +115,8 @@ The local `.env` (git-ignored) was pointed at a hosted Supabase Postgres databas
 | Brand refresh | Supplied emblem cropped into logo/favicons/manifest; Deep Teal `#013230`, Cream `#F3EBDD`, Orange `#FF6A1F` tokens in light/dark themes; deep teal sidebar with orange active bar; docs screenshots refreshed |
 | Mobile horizontal overflow in dashboard/analytics charts | `grid-cols-1` + `min-w-0` fixes on `DashboardPage` and 3 chart sections of `AnalyticsPage`; verified no overflow at 360 px |
 | Supabase direct DB URL failing with Prisma `P1001` | Documented and adopted the IPv4 session pooler connection string (`aws-1-eu-west-1.pooler.supabase.com:5432`, `postgres.<project-ref>`, `sslmode=require`) |
+| Google OAuth failing with `deleted_client` ("The OAuth client was deleted") | Local `.env` updated with a new Google OAuth Web client, local API restarted; Vercel production env vars `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` added and CLI deploy #7 shipped; `/gmail/status` now reports `oauthConfigured: true` on both local and production |
+| Production Gmail OAuth failing with `Error 400: redirect_uri_mismatch` | `https://automail-cyan.vercel.app/api/v1/gmail/callback` registered in Google Cloud Console → OAuth client → Authorized redirect URIs; re-tested — authorize URL now redirects to Google sign-in |
 | Duplicate `.gitignore` entries | Consolidated; `.env`, `.env.local`, `.vercel/`, `dist/` confirmed ignored |
 
 ---
@@ -139,6 +145,7 @@ The local `.env` (git-ignored) was pointed at a hosted Supabase Postgres databas
 - [x] Production build passes — Vite build 8.32 s
 - [x] Production deployed and verified — <https://automail-cyan.vercel.app> (`READY`, latest deployment `automail-d0ld83je3-navneet-17db` from commit `c4a2423`; CLI deploy #6 `automail-jkbjgbtpa-navneet-17db` before it)
 - [x] Cron endpoint protected and verified (`401` / `401` / `200` GET / `200` POST)
+- [x] Google OAuth credentials rotated and configured on local `.env` and Vercel production; authorize URLs verified against Google (`deleted_client` and `redirect_uri_mismatch` both resolved)
 - [x] Live browser checks — 14 screenshots, light/dark, 820 px and 360 px, no overflow, no 5xx
 - [x] Local stack verified on Supabase Postgres with real Groq `openai/gpt-oss-120b`
 - [x] Brand assets (logo, favicons, theme-color) and Deep Teal / Cream / Orange palette applied
@@ -153,7 +160,7 @@ The local `.env` (git-ignored) was pointed at a hosted Supabase Postgres databas
 |---|---|
 | Vercel Hobby has no Redis or resident BullMQ worker | Reply agent runs via daily Vercel Cron (`04:00 UTC`) + on-demand **Scan inbox** / **Process queued**; scheduled emails, campaigns, follow-ups, automations and Gmail push sync need `apps/worker` hosted with Redis; retention pruning is worker-driven |
 | Production AI runs in demo fallback (`demo-local`) | `GROQ_API_KEY` is not set on Vercel by choice; add it (and set `AI_DEMO_FALLBACK=false`, `DEMO_MODE=false`) for real AI |
-| Real Gmail OAuth | Google Cloud app is unverified → `403 access_denied` until the user's Google account is added as an OAuth test user or the app is published; production runs `gmailOAuth: false` by choice |
+| Real Gmail OAuth | Credentials, redirect URIs and PKCE flow are verified on local and production (authorize URLs reach Google sign-in). Completing the consent redirect requires the Google Cloud OAuth app to have the user's Gmail added as a **test user** (Audience) or be published — unverified/testing apps return `403 access_denied` after account selection. The full consent round-trip needs the user's own Google login and is not automated here |
 | Production database | Remains Neon (`automail-db`); the Supabase database is used for local development. Switching Vercel to Supabase would require adding its pooler URL to Vercel env vars and re-running migrations/seed there |
 | `npm audit` advisories | Remaining advisories require major version bumps (Prisma 7, BullMQ 6, csv-parse 7, nodemailer 11, react-router-dom 7, zod 4, jsdom 29) — out of scope for this delivery |
 | FAQ matching | Keyword/token overlap, no vector search |
@@ -178,4 +185,4 @@ The local `.env` (git-ignored) was pointed at a hosted Supabase Postgres databas
 
 ---
 
-*Report generated on 2026-12-26 after deploy #6, the Git-triggered deployment from commit `c4a2423`, and local Supabase + Groq verification.*
+*Report generated on 2026-12-26 after CLI deploy #7 (Google OAuth env vars), the Git-triggered deployments from `main`, and local Supabase + Groq + Google OAuth verification.*

@@ -4,7 +4,7 @@ All notable changes to AutoMail are documented in this file. The format follows 
 
 ## [1.1.0] — 2026-12-26
 
-Production deployment at <https://automail-cyan.vercel.app> (`READY`; latest Git-triggered build `automail-d0ld83je3-navneet-17db` from commit `c4a2423`, following CLI deploy #6 `automail-jkbjgbtpa-navneet-17db`). Automated tests: **283** (API 188 / 40 suites, worker 2, web 93).
+Production deployment at <https://automail-cyan.vercel.app> (`READY`; CLI deploy #7 `automail-ptsb6e7mn-navneet-17db` added the Google OAuth env vars, following Git-triggered build `automail-d0ld83je3-navneet-17db` from commit `c4a2423` and CLI deploy #6 `automail-jkbjgbtpa-navneet-17db`; later pushes to `main` auto-deploy via the Vercel Git integration). Automated tests: **283** (API 188 / 40 suites, worker 2, web 93).
 
 ### Added
 
@@ -23,7 +23,7 @@ Production deployment at <https://automail-cyan.vercel.app> (`READY`; latest Git
 - **Seed backfill** — `prisma/seed.js` calls `seedStarterFaqs(user.id)` for existing and newly connected demo workspaces so databases seeded before the FAQ feature receive the starter FAQs (idempotent).
 - **Hosted/local Postgres flexibility** — local `.env` can point `DATABASE_URL` at a hosted Supabase Postgres via its IPv4 session pooler (`aws-1-<region>.pooler.supabase.com:5432`, user `postgres.<project-ref>`, `?sslmode=require`); documented in `.env.example`, `README.md` and `docs/DEPLOYMENT.md` (direct `db.<ref>.supabase.co` is IPv6-only).
 - **NFR-UX.1** in `docs/REQUIREMENTS.md` now specifies the Deep Teal/Cream/Orange brand palette and supplied logo instead of the former Harbour palette.
-- **Production env vars** — `CRON_SECRET` added as a sensitive Vercel env var; `DEMO_MODE=true`, `AI_DEMO_FALLBACK=true`, `COOKIE_SECURE=true`, `GMAIL_DAILY_SEND_LIMIT=400`, same-origin `WEB_URL`/`API_URL`/`CORS_ORIGINS`; no `GROQ_API_KEY` or Google OAuth credentials on Vercel (demo AI, `gmailOAuth: false`).
+- **Production env vars** — `CRON_SECRET` added as a sensitive Vercel env var; `DEMO_MODE=true`, `AI_DEMO_FALLBACK=true`, `COOKIE_SECURE=true`, `GMAIL_DAILY_SEND_LIMIT=400`, same-origin `WEB_URL`/`API_URL`/`CORS_ORIGINS`; a new Google OAuth 2.0 Web client is configured on both local `.env` and Vercel (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI=https://automail-cyan.vercel.app/api/v1/gmail/callback`), so production reports `gmailOAuth: true`; `GROQ_API_KEY` is still not set on Vercel (demo AI).
 - **`.gitignore`** cleaned up (duplicate `.env*`/`.vercel` entries removed; `.vercel/`, `uploads/`, `tmp/` ignored).
 
 ### Fixed
@@ -35,6 +35,7 @@ Production deployment at <https://automail-cyan.vercel.app> (`READY`; latest Git
 - **Prisma `P1001` against Supabase direct host** — direct host is IPv6-only and intermittently unreachable; switched local `.env` to the IPv4 session pooler, ran all 5 migrations and seeded the database.
 - **Demo data missing alerts/FAQs after earlier smoke tests** — removed stale demo logs/threads/notifications and re-ran seed + scan + process; 2 open alerts and 5 FAQs restored.
 - **`docs/features/ai-reply-agent.md`** counts and deployment notes updated (81 reply-agent tests, Vercel Cron behaviour, `CRON_SECRET`/`GROQ_BASE_URL` config, reasoning-model budgets).
+- **Google OAuth `deleted_client` and `redirect_uri_mismatch`** — local `.env` and Vercel production now use a new Google OAuth 2.0 Web client; both `http://localhost:4000/api/v1/gmail/callback` and `https://automail-cyan.vercel.app/api/v1/gmail/callback` are registered as authorized redirect URIs. Verified on both environments: `/gmail/connect` returns an authorize URL that redirects `302` to Google sign-in (PKCE `S256`, `access_type=offline`, `prompt=consent`).
 
 ### Security
 
@@ -45,7 +46,7 @@ Production deployment at <https://automail-cyan.vercel.app> (`READY`; latest Git
 ### Known limitations
 
 - Vercel Hobby has no Redis or resident BullMQ worker: scheduled email, campaigns, follow-ups, automations, Gmail push sync and retention pruning need `apps/worker` hosted with Redis. Reply-agent work runs through the daily Vercel Cron and on-demand **Scan inbox** / **Process queued**.
-- Production AI is deterministic demo fallback (`demo-local`) until `GROQ_API_KEY` is added; real Gmail OAuth returns `403 access_denied` for unverified Google Cloud apps until the account is added as a test user or the app is published.
+- Production AI is deterministic demo fallback (`demo-local`) until `GROQ_API_KEY` is added. Production Gmail OAuth is enabled and reaches Google sign-in; completing consent still requires the Google Cloud OAuth app to have the user's account added as a test user (or the app published), otherwise Google returns `403 access_denied`. Local and production use the demo mailbox alongside any connected real Gmail account.
 - Production remains on Neon Postgres; the Supabase database is used for local development only.
 
 ---
