@@ -31,6 +31,7 @@ import {
 import { demoClassifyReply } from '../src/modules/reply-agent/reply-agent.demo.js';
 import { mapGmailMessage, extractReplyAgentHeaders } from '../src/providers/gmail/gmail.provider.js';
 import { seedStarterFaqs, STARTER_FAQS } from '../src/modules/faqs/faqs.service.js';
+import { env } from '../src/config/env.js';
 
 after(closeTestResources);
 
@@ -2868,6 +2869,79 @@ describe('FAQ CRUD, search, pagination and starter seeding', () => {
     assert.equal(faqs.body.meta.counts.total, STARTER_FAQS.length);
     assert.ok(faqs.body.data.some((f) => f.question === 'What are your customer support hours?'));
     assert.equal((await seedStarterFaqs(demoUser.id)).seeded, false);
+  });
+});
+
+describe('Scheduled processing endpoint (Vercel Cron)', () => {
+  const CRON_SECRET = process.env.CRON_SECRET;
+
+  before(async () => {
+    // Drain pending logs left behind by earlier suites so the cron batch reaches this suite's rows.
+    for (let i = 0; i < 10; i += 1) {
+      const drained = await reconcileReplyAgentLogs({ limit: 25 });
+      if (drained.pending === 0 || drained.picked === 0 || drained.picked === drained.deferred) break;
+    }
+  });
+
+  test('rejects missing or wrong secrets and fails closed when CRON_SECRET is not configured', async () => {
+    const missing = await http().get('/api/v1/reply-agent/cron');
+    err(assert, missing, 401, 'UNAUTHORIZED');
+
+    const wrong = await http().get('/api/v1/reply-agent/cron').set({ Authorization: 'Bearer not-the-cron-secret' });
+    err(assert, wrong, 401, 'UNAUTHORIZED');
+
+    const wrongPost = await http().post('/api/v1/reply-agent/cron').set({ Authorization: 'Bearer not-the-cron-secret' }).send({});
+    err(assert, wrongPost, 401, 'UNAUTHORIZED');
+
+    const previous = env.cronSecret;
+    env.cronSecret = '';
+    try {
+      const unconfigured = await http().get('/api/v1/reply-agent/cron').set({ Authorization: `Bearer ${CRON_SECRET}` });
+      err(assert, unconfigured, 503, 'CRON_NOT_CONFIGURED');
+    } finally {
+      env.cronSecret = previous;
+    }
+  });
+
+  test('processes pending logs for unpaused users and defers paused users without failing', async () => {
+    const ws = await freshWorkspace({ name: 'Cron Owner' });
+    const pendingMessage = await createInbound(ws.account, {
+      senderEmail: 'cron.customer@example.com',
+      senderName: 'Cron Customer',
+      subject: 'Question about delivery times',
+      bodyText: 'Hi, how long does delivery take for orders?',
+    });
+    const pendingLog = (await registerLog(ws.account, pendingMessage)).log;
+
+    const pausedWs = await freshWorkspace({ name: 'Cron Paused Owner' });
+    const pause = await http().patch('/api/v1/reply-agent/settings').set(pausedWs.user.auth).send({ paused: true });
+    assert.equal(pause.status, 200, pause.text);
+    const pausedMessage = await createInbound(pausedWs.account, {
+      senderEmail: 'paused.customer@example.com',
+      senderName: 'Paused Customer',
+      subject: 'Question while paused',
+      bodyText: 'Hello, I have a question about my order.',
+    });
+    const pausedLog = (await registerLog(pausedWs.account, pausedMessage)).log;
+
+    // Vercel Cron invokes the route with GET and "Authorization: Bearer <CRON_SECRET>".
+    const res = await http().get('/api/v1/reply-agent/cron').set({ Authorization: `Bearer ${CRON_SECRET}` });
+    assert.equal(res.status, 200, res.text);
+    assert.ok(res.body.data.processed >= 1, JSON.stringify(res.body.data));
+    assert.ok(res.body.data.deferred >= 1, JSON.stringify(res.body.data));
+    assert.equal(res.body.data.failed, 0, JSON.stringify(res.body.data));
+
+    const processed = await prisma.emailLog.findUnique({ where: { id: pendingLog.id }, include: { draft: true } });
+    assert.equal(processed.status, 'processed');
+    assert.ok(processed.processedAt);
+    assert.ok(processed.draft, 'expected a reply draft for the pending question');
+
+    const stillPending = await prisma.emailLog.findUnique({ where: { id: pausedLog.id } });
+    assert.equal(stillPending.status, 'pending');
+
+    // POST is accepted as well for external schedulers.
+    const post = await http().post('/api/v1/reply-agent/cron').set({ Authorization: `Bearer ${CRON_SECRET}` }).send({});
+    assert.equal(post.status, 200, post.text);
   });
 });
 

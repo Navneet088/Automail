@@ -38,7 +38,7 @@ The existing v1 requirements remain covered by the original test suites.
 
 | ID | Requirement | How it is enforced |
 | --- | --- | --- |
-| FR-12.1 | New inbound email is detected automatically | Sync (initial window + history changes + demo seed + manual scan) registers `EmailLog` rows keyed by provider message id; unique `(connectedAccountId, messageId)` and unique `emailMessageId`; worker polls every ≈30 s and processes queued/pending logs |
+| FR-12.1 | New inbound email is detected automatically | Sync (initial window + history changes + demo seed + manual scan) registers `EmailLog` rows keyed by provider message id; unique `(connectedAccountId, messageId)` and unique `emailMessageId`; worker polls every ≈30 s and processes queued/pending logs. On serverless production (no resident worker) a daily Vercel Cron calls `GET /api/v1/reply-agent/cron` with `Authorization: Bearer <CRON_SECRET>` and runs `reconcileReplyAgentLogs({ limit: 25 })`; **Scan inbox** / **Process queued** remain available on demand |
 | FR-12.2 | Five categories: `query`, `meeting`, `complaint`, `urgent`, `spam` | AI returns a `categories` array validated by Zod; code resolves the single category with priority `spam > urgent > complaint > meeting > query` |
 | FR-12.3 | Draft ≤ 120 words in the email's language | Code counts words, retries once with feedback, then marks the draft `manual_required`; drafts over 120 words cannot be approved until shortened; language detected/model-returned and drafted in `en`, `hi` (Devanagari) or `hi-Latn` (Hinglish) etc. |
 | FR-12.4 | Complaint/urgent raises an immediate alert before the draft | Alert row fields (`isAlert`, `alertAt`) + `agent_alert` notification are written **before** the draft AI call; alert dedupe uses `alertAt IS NULL` guard |
@@ -93,6 +93,7 @@ Draft statuses: `pending_approval | approved | sent | rejected | manual_required
 | `POST /api/v1/reply-agent/drafts/:id/approve` | Approve (optionally with edits) and send |
 | `POST /api/v1/reply-agent/drafts/:id/reject` | Reject |
 | `GET /api/v1/reply-agent/alerts`, `POST /alerts/:id/ack`, `POST /alerts/ack-all` | Alert inbox |
+| `GET/POST /api/v1/reply-agent/cron` | Scheduled processing for Vercel Cron / external schedulers; mounted before `requireAuth`, requires `Authorization: Bearer <CRON_SECRET>` (constant-time compare), `401` on mismatch, `503 CRON_NOT_CONFIGURED` when the secret is unset |
 
 ### Screens
 
@@ -112,9 +113,9 @@ Every screen has loading, empty and error states, works at 360 px, and is keyboa
 | NFR-SEC.3 | No secrets, API keys or email bodies in server logs; alert/audit metadata limited to ids, sender, subject. |
 | NFR-SEC.4 | CSV exports neutralise spreadsheet formula prefixes (`= + - @`). |
 | NFR-SEC.5 | AI cannot send; send is only reachable via the owner's approve endpoint and re-validates skip rules, draft status and word limit. |
-| NFR-OPS.1 | API and worker remain separately deployable; durable DB state + BullMQ + reconciler. |
-| NFR-OPS.2 | Existing suites (API, worker, web) keep passing; new suites cover FR-12.x. |
-| NFR-UX.1 | Harbour palette, Schibsted Grotesk/Source Sans 3, Lucide icons; mobile 360 px and keyboard usable. |
+| NFR-OPS.1 | API and worker remain separately deployable; durable DB state + BullMQ + reconciler. Production runs the API as a Vercel serverless function with Neon Postgres and a daily Vercel Cron for reply-agent recovery/processing (`/api/v1/reply-agent/cron`, protected by `CRON_SECRET`). |
+| NFR-OPS.2 | Existing suites (API, worker, web) keep passing; new suites cover FR-12.x (including `/cron` auth and the Groq reasoning-model retry behaviour in `ai-provider.test.js`). |
+| NFR-UX.1 | Brand palette — Deep Teal `#013230`, Cream `#F3EBDD`, Orange `#FF6A1F` — with the supplied emblem as logo and web icon; Schibsted Grotesk Variable headings, Source Sans 3 Variable body, Lucide icons; light cream/teal theme + deep-teal dark theme; mobile 360 px, keyboard usable, reduced-motion respected. |
 
 ## 5. Milestones
 
@@ -142,6 +143,8 @@ Every screen has loading, empty and error states, works at 360 px, and is keyboa
 | FR-12.12 | "duplicate sync/processing never creates a second draft or alert" |
 | FR-12.13 | "paused/unavailable AI keeps email pending and processes later" |
 | FR-12.14 | Gmail provider mapping test (spam folder) / sync hook tests |
+| FR-12.1 (cron) | `reply-agent.test.js` › "Scheduled processing endpoint (Vercel Cron)" — `401` without/with a wrong bearer token, `200` with the reconcile summary |
 | NFR-SEC.1 | IDOR tests in `reply-agent.test.js` |
 | NFR-SEC.4 | CSV export test |
+| NFR-OPS.2 | `ai-provider.test.js` — fake Groq server: `reasoning_effort: "low"`, `400 json_validate_failed` retry with doubled budget, schema repair, `AI_INVALID_OUTPUT`, `401`/`429`/`503` mapping |
 | Worker | `apps/worker/test/processors.test.js` reconciler step |

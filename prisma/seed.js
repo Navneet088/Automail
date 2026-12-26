@@ -14,6 +14,7 @@ import { prisma } from '@automail/api/config/prisma.js';
 import { assertRuntimeConfig, env } from '@automail/api/config/env.js';
 import { connectDemoAccount } from '@automail/api/modules/gmail/accounts.service.js';
 import { seedUserWorkspace } from '@automail/api/modules/onboarding/onboarding.service.js';
+import { seedStarterFaqs } from '@automail/api/modules/faqs/faqs.service.js';
 import { closeQueues } from '@automail/api/config/queues.js';
 import { redis } from '@automail/api/config/redis.js';
 
@@ -70,8 +71,13 @@ async function seedDemoUser() {
     connected = true;
     // Make sure the starter workspace exists even if a previous seed was interrupted.
     await seedUserWorkspace(user.id, { accountId: existingAccount.id });
-  } else if (env.demoMode && !env.isProduction) {
+    // Workspaces seeded before the FAQ feature keep their audit marker, so backfill the
+    // starter FAQs explicitly. seedStarterFaqs is idempotent and only inserts when empty.
+    await seedStarterFaqs(user.id);
+  } else if (env.demoMode) {
     await connectDemoAccount(user.id, { email: DEMO_EMAIL, name: user.name });
+    // Fresh demo mailboxes already get starter FAQs from onboarding; this is a no-op then.
+    await seedStarterFaqs(user.id);
     connected = true;
     connectedNow = true;
   } else {

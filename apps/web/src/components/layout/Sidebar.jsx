@@ -7,7 +7,6 @@ import {
 import { cn } from '@/lib/utils.js';
 import { useAuth, logoutRequest } from '@/store/auth.js';
 import { Avatar } from '@/components/ui/avatar.jsx';
-import { Button } from '@/components/ui/button.jsx';
 
 export const NAV_SECTIONS = [
   {
@@ -60,17 +59,18 @@ export const NAV_SECTIONS = [
 export function Brand({ className, compact = false }) {
   return (
     <div className={cn('flex items-center gap-2.5', className)}>
-      <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-glow">
-        <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <rect x="3" y="5" width="18" height="14" rx="3" />
-          <path d="m4 7 8 6 8-6" />
-          <path d="M17.5 3.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6.6-1.4Z" fill="currentColor" stroke="none" />
-        </svg>
-      </span>
+      <img
+        src="/logo.png"
+        alt=""
+        width="36"
+        height="36"
+        aria-hidden="true"
+        className="h-9 w-9 shrink-0 rounded-xl object-cover shadow-sm ring-1 ring-black/10"
+      />
       {!compact && (
         <span className="flex flex-col leading-none">
-          <span className="font-display text-[17px] font-bold tracking-tight text-foreground">AutoMail</span>
-          <span className="mt-0.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">AI Email Workspace</span>
+          <span className="font-display text-[17px] font-bold tracking-tight text-current">AutoMail</span>
+          <span className="mt-0.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-current opacity-60">AI Email Workspace</span>
         </span>
       )}
     </div>
@@ -89,16 +89,21 @@ export function SidebarContent({ counts = {}, onNavigate, onClose, className }) 
       <div className="flex h-16 shrink-0 items-center justify-between border-b border-sidebar-border px-5">
         <Brand />
         {onClose && (
-          <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close navigation" className="lg:hidden">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close navigation"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-sidebar-foreground/70 transition-colors hover:bg-sidebar-active hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orangeAccent lg:hidden"
+          >
             <X className="h-4 w-4" />
-          </Button>
+          </button>
         )}
       </div>
 
       <nav className="flex-1 space-y-6 overflow-y-auto px-3 py-5" aria-label="Primary navigation">
         {NAV_SECTIONS.map((section) => (
           <div key={section.label}>
-            <p className="mb-1.5 px-3 text-[10.5px] font-bold uppercase tracking-[0.16em] text-muted-foreground/80">{section.label}</p>
+            <p className="mb-1.5 px-3 text-[10.5px] font-bold uppercase tracking-[0.16em] text-sidebar-foreground/60">{section.label}</p>
             <ul className="space-y-0.5">
               {section.items.map((item) => {
                 const Icon = item.icon;
@@ -126,10 +131,10 @@ export function SidebarContent({ counts = {}, onNavigate, onClose, className }) 
                           className={cn(
                             'inline-flex h-5 min-w-[1.25rem] items-center justify-center rounded-full px-1.5 text-[10.5px] font-bold',
                             item.badgeKey === 'unread'
-                              ? 'bg-primary text-primary-foreground'
+                              ? 'bg-orangeAccent text-white'
                               : item.badgeKey === 'alerts'
                                 ? 'bg-destructive text-destructive-foreground'
-                                : 'bg-muted text-muted-foreground',
+                                : 'bg-sidebar-active text-sidebar-foreground',
                           )}
                         >
                           {badge > 99 ? '99+' : badge}
@@ -168,26 +173,25 @@ export function SidebarContent({ counts = {}, onNavigate, onClose, className }) 
           <div className="flex items-center gap-2.5 rounded-xl px-2 py-2">
             <Avatar name={user.name} email={user.email} src={user.avatarUrl} size="sm" />
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold text-foreground">{user.name}</p>
-              <p className="truncate text-[11px] text-muted-foreground">{user.email}</p>
+              <p className="truncate text-sm font-semibold text-sidebar-foreground">{user.name}</p>
+              <p className="truncate text-[11px] text-sidebar-foreground/65">{user.email}</p>
             </div>
-            <Button
-              variant="ghost"
-              size="icon-sm"
+            <button
+              type="button"
               onClick={() => logoutRequest()}
               aria-label="Sign out"
               title="Sign out"
-              className="text-muted-foreground hover:text-destructive"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-sidebar-foreground/70 transition-colors hover:bg-sidebar-active hover:text-orangeAccent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orangeAccent"
             >
               <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
                 <polyline points="16 17 21 12 16 7" />
                 <line x1="21" x2="9" y1="12" y2="12" />
               </svg>
-            </Button>
+            </button>
           </div>
         )}
-        <p className="mt-1 px-2 text-[10px] text-muted-foreground/70">AutoMail v1.0 · Gmail-first</p>
+        <p className="mt-1 px-2 text-[10px] text-sidebar-foreground/50">AutoMail v1.0 · Gmail-first</p>
       </div>
     </div>
   );

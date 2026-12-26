@@ -193,11 +193,11 @@ export default function DashboardPage() {
         })}
       </div>
 
-      <div className="mt-6 grid gap-5 xl:grid-cols-3">
+      <div className="mt-6 grid grid-cols-1 gap-5 xl:grid-cols-3">
         {/* Mail flow chart */}
-        <Card className="xl:col-span-2">
+        <Card className="min-w-0 xl:col-span-2">
           <CardHeader className="flex-row items-start justify-between gap-3 space-y-0">
-            <div>
+            <div className="min-w-0">
               <CardTitle className="flex items-center gap-2">
                 <TrendingUp className="h-4 w-4 text-primary" aria-hidden="true" />
                 Mail & activity flow
@@ -238,9 +238,9 @@ export default function DashboardPage() {
                         <stop offset="95%" stopColor="#f59e0b" stopOpacity={0.02} />
                       </linearGradient>
                     </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--chart-grid))" vertical={false} />
-                    <XAxis dataKey="label" tick={{ fontSize: 11, fill: 'hsl(var(--chart-text))' }} tickLine={false} axisLine={false} minTickGap={28} />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: 'hsl(var(--chart-text))' }} tickLine={false} axisLine={false} width={42} />
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" vertical={false} />
+                    <XAxis dataKey="label" tick={{ fontSize: 11, fill: 'var(--chart-text)' }} tickLine={false} axisLine={false} minTickGap={28} />
+                    <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: 'var(--chart-text)' }} tickLine={false} axisLine={false} width={42} />
                     <ReTooltip
                       contentStyle={{
                         background: 'hsl(var(--card))',
@@ -268,9 +268,9 @@ export default function DashboardPage() {
         </Card>
 
         {/* Needs attention */}
-        <Card>
+        <Card className="min-w-0">
           <CardHeader className="flex-row items-start justify-between gap-3 space-y-0">
-            <div>
+            <div className="min-w-0">
               <CardTitle className="flex items-center gap-2">
                 <Sparkles className="h-4 w-4 text-primary" aria-hidden="true" />
                 Needs your attention
@@ -329,11 +329,11 @@ export default function DashboardPage() {
         </Card>
       </div>
 
-      <div className="mt-6 grid gap-5 xl:grid-cols-3">
+      <div className="mt-6 grid grid-cols-1 gap-5 xl:grid-cols-3">
         {/* Recent inbox */}
-        <Card className="xl:col-span-2">
+        <Card className="min-w-0 xl:col-span-2">
           <CardHeader className="flex-row items-start justify-between gap-3 space-y-0">
-            <div>
+            <div className="min-w-0">
               <CardTitle className="flex items-center gap-2">
                 <Inbox className="h-4 w-4 text-primary" aria-hidden="true" />
                 Latest in your inbox

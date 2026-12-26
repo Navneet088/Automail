@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { Router } from 'express';
 import {
   approveReplyDraftSchema,
@@ -13,11 +14,44 @@ import {
 } from '@automail/validation';
 import { validate } from '../../middleware/validate.js';
 import { requireAuth } from '../../middleware/auth.js';
+import { env } from '../../config/env.js';
+import { AppError } from '../../utils/errors.js';
 import { success, paginated } from '../../utils/response.js';
 import * as replyAgentService from './reply-agent.service.js';
 
+// ─── Scheduled processing (Vercel Cron / external scheduler) ─────────────────
+// Mounted before requireAuth on purpose: a scheduler has no user session. The route is
+// protected by CRON_SECRET, which Vercel Cron sends as "Authorization: Bearer <secret>".
+function cronSecretMatches(provided, expected) {
+  if (!provided || !expected) return false;
+  const a = Buffer.from(String(provided));
+  const b = Buffer.from(String(expected));
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+async function handleScheduledProcessing(req, res) {
+  const expected = env.cronSecret;
+  if (!expected) {
+    throw new AppError(503, 'CRON_NOT_CONFIGURED', 'Scheduled processing is not configured on this deployment.');
+  }
+  const header = String(req.headers.authorization || '');
+  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  if (!cronSecretMatches(token, expected)) {
+    throw new AppError(401, 'UNAUTHORIZED', 'A valid cron secret is required.');
+  }
+  // Same recovery + processing pass as the worker reconciler, capped at 25 logs per run.
+  const result = await replyAgentService.reconcileReplyAgentLogs({ limit: 25 });
+  return success(res, result, {
+    message: `Scheduled processing finished: ${result.processed} processed, ${result.pending} pending`,
+  });
+}
+
 // Mounted at /api/v1/reply-agent
 export const replyAgentRouter = Router();
+replyAgentRouter.get('/cron', handleScheduledProcessing);
+replyAgentRouter.post('/cron', handleScheduledProcessing);
+
+// Everything below requires a signed-in user.
 replyAgentRouter.use(requireAuth);
 
 replyAgentRouter.get('/overview', async (req, res) => {

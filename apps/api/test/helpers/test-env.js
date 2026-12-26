@@ -42,6 +42,7 @@ process.env.GOOGLE_CLIENT_SECRET = '';
 process.env.GOOGLE_PUBSUB_TOPIC = '';
 process.env.GOOGLE_PUBSUB_AUDIENCE = '';
 process.env.GOOGLE_WEBHOOK_SECRET = 'test-webhook-secret';
+if (!process.env.CRON_SECRET) process.env.CRON_SECRET = 'test-cron-secret-0123456789abcdef';
 process.env.LOG_LEVEL = 'silent';
 process.env.SMTP_HOST = '';
 process.env.MAX_ATTACHMENT_MB = '1';

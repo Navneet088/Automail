@@ -34,7 +34,10 @@
     "concurrently": "9.2.5",
     "prisma": "6.19.3"
   },
+  "overrides": {
+    "htmlparser2": "10.1.0"
+  },
   "engines": {
-    "node": ">=20.19.0"
+    "node": "22.x"
   }
 }

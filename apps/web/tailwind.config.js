@@ -10,40 +10,72 @@ export default {
     },
     extend: {
       colors: {
-        // Harbour palette (custom)
-        deepTeal: 'hsl(var(--deep-teal))',
-        cream: 'hsl(var(--cream))',
-        orangeAccent: 'hsl(var(--orange-accent))',
-        // Aliases for existing CSS vars (keeps backward compat)
-        primary: 'hsl(var(--primary))',
-        primaryForeground: 'hsl(var(--primary-foreground))',
-        secondary: 'hsl(var(--secondary))',
-        secondaryForeground: 'hsl(var(--secondary-foreground))',
-        muted: 'hsl(var(--muted))',
-        mutedForeground: 'hsl(var(--muted-foreground))',
-        accent: 'hsl(var(--accent))',
-        accentForeground: 'hsl(var(--accent-foreground))',
-        destructive: 'hsl(var(--destructive))',
-        destructiveForeground: 'hsl(var(--destructive-foreground))',
-        border: 'hsl(var(--border))',
-        input: 'hsl(var(--input))',
-        ring: 'hsl(var(--ring))',
-        background: 'hsl(var(--background))',
-        foreground: 'hsl(var(--foreground))',
-        popover: 'hsl(var(--popover))',
-        popoverForeground: 'hsl(var(--popover-foreground))',
-        card: 'hsl(var(--card))',
-        cardForeground: 'hsl(var(--card-foreground))',
-        sidebar: 'hsl(var(--sidebar))',
-        sidebarForeground: 'hsl(var(--sidebar-foreground))',
-        sidebarActive: 'hsl(var(--sidebar-active))',
-        sidebarBorder: 'hsl(var(--sidebar-border))',
-        success: 'hsl(var(--success))',
-        successForeground: 'hsl(var(--success-foreground))',
-        warning: 'hsl(var(--warning))',
-        warningForeground: 'hsl(var(--warning-foreground))',
-        info: 'hsl(var(--info))',
-        infoForeground: 'hsl(var(--info-foreground))',
+        // AutoMail brand palette — Deep Teal #013230, Cream #F3EBDD, Orange #FF6A1F
+        deepTeal: {
+          DEFAULT: 'hsl(var(--deep-teal) / <alpha-value>)',
+          foreground: 'hsl(var(--cream) / <alpha-value>)',
+        },
+        cream: {
+          DEFAULT: 'hsl(var(--cream) / <alpha-value>)',
+          foreground: 'hsl(var(--deep-teal) / <alpha-value>)',
+        },
+        orangeAccent: {
+          DEFAULT: 'hsl(var(--orange-accent) / <alpha-value>)',
+          foreground: 'hsl(var(--orange-accent-foreground) / <alpha-value>)',
+        },
+        // Semantic tokens mapped onto the brand palette (nested so `bg-primary/90`
+        // and `text-primary-foreground` both resolve).
+        background: 'hsl(var(--background) / <alpha-value>)',
+        foreground: 'hsl(var(--foreground) / <alpha-value>)',
+        card: {
+          DEFAULT: 'hsl(var(--card) / <alpha-value>)',
+          foreground: 'hsl(var(--card-foreground) / <alpha-value>)',
+        },
+        popover: {
+          DEFAULT: 'hsl(var(--popover) / <alpha-value>)',
+          foreground: 'hsl(var(--popover-foreground) / <alpha-value>)',
+        },
+        primary: {
+          DEFAULT: 'hsl(var(--primary) / <alpha-value>)',
+          foreground: 'hsl(var(--primary-foreground) / <alpha-value>)',
+        },
+        secondary: {
+          DEFAULT: 'hsl(var(--secondary) / <alpha-value>)',
+          foreground: 'hsl(var(--secondary-foreground) / <alpha-value>)',
+        },
+        muted: {
+          DEFAULT: 'hsl(var(--muted) / <alpha-value>)',
+          foreground: 'hsl(var(--muted-foreground) / <alpha-value>)',
+        },
+        accent: {
+          DEFAULT: 'hsl(var(--accent) / <alpha-value>)',
+          foreground: 'hsl(var(--accent-foreground) / <alpha-value>)',
+        },
+        destructive: {
+          DEFAULT: 'hsl(var(--destructive) / <alpha-value>)',
+          foreground: 'hsl(var(--destructive-foreground) / <alpha-value>)',
+        },
+        success: {
+          DEFAULT: 'hsl(var(--success) / <alpha-value>)',
+          foreground: 'hsl(var(--success-foreground) / <alpha-value>)',
+        },
+        warning: {
+          DEFAULT: 'hsl(var(--warning) / <alpha-value>)',
+          foreground: 'hsl(var(--warning-foreground) / <alpha-value>)',
+        },
+        info: {
+          DEFAULT: 'hsl(var(--info) / <alpha-value>)',
+          foreground: 'hsl(var(--info-foreground) / <alpha-value>)',
+        },
+        border: 'hsl(var(--border) / <alpha-value>)',
+        input: 'hsl(var(--input) / <alpha-value>)',
+        ring: 'hsl(var(--ring) / <alpha-value>)',
+        sidebar: {
+          DEFAULT: 'hsl(var(--sidebar) / <alpha-value>)',
+          foreground: 'hsl(var(--sidebar-foreground) / <alpha-value>)',
+          active: 'hsl(var(--sidebar-active) / <alpha-value>)',
+          border: 'hsl(var(--sidebar-border) / <alpha-value>)',
+        },
       },
       borderRadius: {
         xl: 'calc(var(--radius) + 4px)',

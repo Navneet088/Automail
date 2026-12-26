@@ -8,13 +8,13 @@ export const buttonVariants = cva('btn-base', {
   variants: {
     variant: {
       default: 'bg-orangeAccent text-orangeAccent-foreground shadow-sm hover:bg-orangeAccent/90',
-      secondary: 'bg-cream text-secondary-foreground hover:bg-secondary/75',
+      secondary: 'border border-border bg-cream text-secondary-foreground shadow-sm hover:bg-muted',
       outline: 'border border-input bg-card text-foreground shadow-sm hover:bg-muted hover:text-foreground',
       ghost: 'text-foreground/80 hover:bg-muted hover:text-foreground',
       destructive: 'bg-destructive text-destructive-foreground shadow-sm hover:bg-destructive/90',
       success: 'bg-success text-success-foreground shadow-sm hover:bg-success/90',
-      warning: 'bg-amber-500 text-amber-800 shadow-sm hover:bg-amber-500/90',
-      subtle: 'bg-orangeAccent/10 text-orangeAccent hover:bg-orangeAccent/15 dark:bg-orangeAccent/15 dark:text-accent-foreground dark:hover:bg-orangeAccent/25',
+      warning: 'bg-warning text-warning-foreground shadow-sm hover:bg-warning/90',
+      subtle: 'bg-orangeAccent/10 text-orangeAccent hover:bg-orangeAccent/15 dark:bg-orangeAccent/15 dark:text-orangeAccent dark:hover:bg-orangeAccent/25',
       link: 'text-orangeAccent underline-offset-4 hover:underline',
     },
     size: {

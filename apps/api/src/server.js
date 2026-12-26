@@ -13,7 +13,7 @@ const server = app.listen(env.port, () => {
     port: env.port,
     env: env.nodeEnv,
     apiBase: `${env.apiUrl}/api/v1`,
-    demoMode: env.demoMode && !env.isProduction,
+    demoMode: env.demoMode,
     groq: Boolean(env.groqApiKey),
     aiDemoFallback: env.aiDemoFallback,
   }, `AutoMail API listening on http://localhost:${env.port}`);

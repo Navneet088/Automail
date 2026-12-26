@@ -18,13 +18,18 @@ import { createDraft } from '../emails/email.service.js';
 let groqClient = null;
 function getGroq() {
   if (!groqConfigured()) return null;
-  if (!groqClient) groqClient = new Groq({ apiKey: env.groqApiKey });
+  if (!groqClient) {
+    groqClient = new Groq({
+      apiKey: env.groqApiKey,
+      ...(env.groqBaseUrl ? { baseURL: env.groqBaseUrl } : {}),
+    });
+  }
   return groqClient;
 }
 
 export function getAiStatus() {
   if (groqConfigured()) return { configured: true, mode: 'groq', provider: 'groq', model: env.groqModel };
-  const demo = env.aiDemoFallback && !env.isProduction;
+  const demo = env.aiDemoFallback;
   return {
     configured: demo,
     mode: demo ? 'demo' : 'unconfigured',
@@ -118,7 +123,7 @@ export async function callAiJson({ prompt, schema, fallback = null, temperature 
   const startedAt = Date.now();
   const client = getGroq();
   if (!client) {
-    if (env.aiDemoFallback && !env.isProduction && fallback) {
+    if (env.aiDemoFallback && fallback) {
       const data = schema.parse(fallback());
       return {
         data,
@@ -132,10 +137,16 @@ export async function callAiJson({ prompt, schema, fallback = null, temperature 
     throw new AppError(503, 'AI_NOT_CONFIGURED', 'AI features are not configured. Add GROQ_API_KEY to the server environment to enable them.');
   }
 
-  let messages = [
+  const model = env.groqModel;
+  // Reasoning models (gpt-oss) spend part of the completion budget on hidden reasoning tokens
+  // before emitting JSON, so keep reasoning short and allow a larger budget on retry.
+  const isReasoningModel = /gpt-oss/i.test(model);
+  const baseMessages = [
     { role: 'system', content: prompt.system },
     { role: 'user', content: prompt.user },
   ];
+  let messages = baseMessages;
+  let tokenBudget = maxTokens;
   let lastError = null;
   let totalPrompt = 0;
   let totalCompletion = 0;
@@ -144,14 +155,35 @@ export async function callAiJson({ prompt, schema, fallback = null, temperature 
     let completion;
     try {
       completion = await client.chat.completions.create({
-        model: env.groqModel,
+        model,
         messages,
         temperature,
-        max_tokens: maxTokens,
+        max_tokens: tokenBudget,
+        ...(isReasoningModel ? { reasoning_effort: 'low' } : {}),
         response_format: { type: 'json_object' },
       });
     } catch (err) {
       const status = err?.status || err?.code;
+      const providerCode = err?.error?.code || err?.code || '';
+      const providerMessage = String(err?.error?.message || err?.message || '');
+      const jsonValidationFailure = status === 400
+        && (providerCode === 'json_validate_failed' || /json_validate_failed|Failed to (validate|generate) JSON/i.test(providerMessage));
+      if (jsonValidationFailure) {
+        // Groq rejects JSON-mode responses that were cut off before a complete JSON document
+        // (typically because reasoning tokens consumed max_tokens). Retry once with a bigger
+        // budget and a stricter instruction instead of failing the whole request.
+        lastError = new Error('AI provider returned incomplete JSON');
+        if (attempt === 0) {
+          logger.warn({ status, providerCode, attempt, maxTokens: tokenBudget, task: prompt.system.slice(0, 40) }, 'Groq returned incomplete JSON; retrying with a larger token budget');
+          tokenBudget = Math.min(Math.max(tokenBudget * 2, 1600), 4096);
+          messages = [
+            { role: 'system', content: prompt.system },
+            { role: 'user', content: `${prompt.user}\n\nIMPORTANT: Reply with one compact, valid JSON object that matches the required shape exactly. Do not include markdown fences or any text outside the JSON.` },
+          ];
+          continue;
+        }
+        break;
+      }
       logger.warn({ status, task: prompt.system.slice(0, 40), err: err?.message }, 'Groq request failed');
       if (status === 401 || status === 403) {
         throw new AppError(502, 'AI_PROVIDER_AUTH_ERROR', 'The configured Groq API key was rejected. Check GROQ_API_KEY on the server.');
@@ -172,7 +204,7 @@ export async function callAiJson({ prompt, schema, fallback = null, temperature 
       const data = schema.parse(parsed);
       return {
         data,
-        model: env.groqModel,
+        model,
         promptTokens: totalPrompt,
         completionTokens: totalCompletion,
         latencyMs: Date.now() - startedAt,
@@ -181,8 +213,9 @@ export async function callAiJson({ prompt, schema, fallback = null, temperature 
     } catch (err) {
       lastError = err;
       if (attempt === 0) {
+        tokenBudget = Math.min(Math.max(tokenBudget * 2, 1600), 4096);
         messages = [
-          ...messages,
+          ...baseMessages,
           { role: 'assistant', content: String(content).slice(0, 4000) },
           { role: 'user', content: `Your previous output failed validation: ${String(err.message).slice(0, 600)}. Return corrected JSON only, matching the required shape exactly.` },
         ];

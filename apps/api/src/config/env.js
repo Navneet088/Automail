@@ -51,12 +51,17 @@ export const env = {
   googlePubsubTopic: process.env.GOOGLE_PUBSUB_TOPIC || '',
   googlePubsubAudience: process.env.GOOGLE_PUBSUB_AUDIENCE || '',
   googleWebhookSecret: process.env.GOOGLE_WEBHOOK_SECRET || '',
+  cronSecret: process.env.CRON_SECRET || '',
   gmailDailySendLimit: int(process.env.GMAIL_DAILY_SEND_LIMIT, 400),
 
   groqApiKey: process.env.GROQ_API_KEY || '',
   groqModel: process.env.GROQ_MODEL || 'openai/gpt-oss-20b',
-  aiDemoFallback: bool(process.env.AI_DEMO_FALLBACK, true),
+  // Optional: point the Groq SDK at a proxy/gateway (or a local test server).
+  groqBaseUrl: (process.env.GROQ_BASE_URL || '').replace(/\/$/, ''),
+  aiDemoFallback: bool(process.env.AI_DEMO_FALLBACK, process.env.NODE_ENV !== 'production'),
 
+  // Demo mailbox and AI fallback stay off in production unless explicitly enabled with
+  // DEMO_MODE=true / AI_DEMO_FALLBACK=true (for example on a hosted demo deployment).
   demoMode: bool(process.env.DEMO_MODE, process.env.NODE_ENV !== 'production'),
 
   smtpHost: process.env.SMTP_HOST || '',

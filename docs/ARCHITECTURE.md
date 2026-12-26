@@ -10,6 +10,28 @@ AutoMail is a full-stack AI-powered email management and automation platform bui
 
 Data flows through a shared `packages/` monorepo with constants, enums, validation schemas (Zod), and AI prompt templates.
 
+In production the API and web app are deployed together on **Vercel** (<https://automail-cyan.vercel.app>): the Vite SPA is served as static files from `apps/web/dist` and every `/api/*` request is rewritten to one serverless Express function (`api/index.js` exporting `createApp()`), backed by **Neon Postgres**. There is no Redis or resident BullMQ worker there; the reply agent runs through a daily Vercel Cron plus on-demand **Scan inbox** / **Process queued** actions. See `docs/DEPLOYMENT.md` for the full deployment guide and [`docs/features/ai-reply-agent.md`](features/ai-reply-agent.md) for the reply-agent reference.
+
+## Deployment Topology (production)
+
+```
+Browser ──► https://automail-cyan.vercel.app
+              ├── /, /approvals, /alerts, /email-log, /faq, /mail/inbox, /logo.png, /assets/*
+              │       → static Vite SPA (apps/web/dist) with SPA fallback rewrite
+              └── /api/v1/*  → api/index.js (Express 5 app inside a Vercel Function)
+                                  ├── Neon Postgres (pooled DATABASE_URL)
+                                  └── Groq API when GROQ_API_KEY is set (demo fallback otherwise)
+
+Vercel Cron (0 4 * * * UTC) ──► GET /api/v1/reply-agent/cron
+                                  Authorization: Bearer <CRON_SECRET>  (fails closed when unset)
+```
+
+- **`vercel.json`** — `installCommand: npm install`; `buildCommand: npx prisma generate && npm run build -w @automail/web`; `outputDirectory: apps/web/dist`; function `api/index.js` with `maxDuration: 60`, `memory: 1024`, `includeFiles: "node_modules/.prisma/client/**"`; rewrites `/api/(.*)` → `/api/index` and `/((?!api/).*)` → `/index.html`; daily cron entry for `/api/v1/reply-agent/cron`.
+- **Prisma on Vercel** — `binaryTargets = ["native", "rhel-openssl-3.0.x"]`; the Prisma client and engine are bundled into the function.
+- **Cron endpoint** — `GET|POST /api/v1/reply-agent/cron` is mounted before `requireAuth` so Vercel Cron can call it without a user session. It compares `Authorization: Bearer <CRON_SECRET>` in constant time (`crypto.timingSafeEqual`), returns `503 CRON_NOT_CONFIGURED` when the env var is missing, `401 UNAUTHORIZED` otherwise, and on success runs `reconcileReplyAgentLogs({ limit: 25 })` → `{ picked, processed, skipped, failed, deferred, pending }`.
+- **Serverless limitations** — scheduled emails, campaign batches, follow-up sequences, automations and Gmail push sync still need `apps/worker` hosted with Redis; retention pruning is also worker-driven.
+- **Local vs Vercel databases** — local `.env` uses either Docker Postgres or a hosted Supabase Postgres through its IPv4 **session pooler** (`aws-1-<region>.pooler.supabase.com:5432`, user `postgres.<project-ref>`, `?sslmode=require`; the direct `db.<ref>.supabase.co` host is IPv6-only). Vercel production uses Neon through its own environment variables.
+
 ## Data Flow
 
 1. **User action** in the React UI → `POST/GET` to `/api/v1/...` → Express route handler → Prisma service method → PostgreSQL.
@@ -21,6 +43,8 @@ Data flows through a shared `packages/` monorepo with constants, enums, validati
 ## Key Decisions
 
 - **Gmail-first**: No Outlook/Microsoft Graph integration. Provider abstraction is future-ready but only Gmail is implemented. Gmail `SPAM` maps to folder `spam`; inbound registration covers inbox and spam.
+- **Serverless-first production with a separate worker path**: the Express app is portable between a long-running process (`apps/api/src/server.js`) and a Vercel Function (`api/index.js`). The worker + Redis remain the full background-processing path locally and on any host that provides them; Vercel relies on the daily cron and on-demand reply-agent endpoints.
+- **Brand tokens**: Deep Teal, Cream and Orange are CSS variables in `apps/web/src/index.css`, mapped to Tailwind colours in `apps/web/tailwind.config.js`, with the supplied emblem as the logo and favicons in `apps/web/public/`.
 - **Demo mode** (`DEMO_MODE=true`): Uses a disposable demo provider (`DemoEmailProvider`) that seeds a realistic mailbox with threads, messages, labels, contacts, groups, templates, campaigns, follow-ups, workflows, and AI agents. The demo mailbox includes 16 messages: 11 inbound inbox/spam emails (one complaint, one urgent, one newsletter and three spam-skipped messages among them), which onboarding registers as pending reply logs together with five starter FAQs. Zero external credentials needed.
 - **AI outputs are drafts/proposals only**: Never execute unauthorized actions. All AI routes (`/ai/compose`, `/ai/reply`, agent runs) save as drafts or return proposals that require user approval (`awaiting_approval` status). The reply agent has no send capability; drafts are stored with status `pending_approval` and sent only from the owner's approve endpoint.
 - **Reply agent order and idempotency**: The alert row and `agent_alert` notification are written before the draft AI call. Duplicate delivery is blocked by unique keys (`(connectedAccountId, messageId)`, `emailMessageId`, `ReplyDraft.logId`), an atomic `pending|failed → processing` claim, an `alertAt IS NULL` guard, and an upsert that leaves an existing draft untouched.
@@ -41,12 +65,17 @@ Data flows through a shared `packages/` monorepo with constants, enums, validati
 
 ```
 automail/
-├── package.json              monorepo root, workspaces, scripts
+├── package.json              monorepo root, workspaces, scripts, htmlparser2 override for Vercel
 ├── .env.example              all supported env vars (never commit .env!)
 ├── .gitignore
+├── .vercelignore             keeps local env files, dist, tests and docs out of the Vercel upload
+├── vercel.json               build, output directory, function bundle, rewrites and daily cron
+├── api/index.js              Vercel serverless entry point exporting the Express app
 ├── docker-compose.yml        postgres:16-alpine (55432) + redis:7-alpine (6379) + mailpit (1025 SMTP, 8025 UI)
 ├── prisma/                   schema.prisma + migrations + seed.js
-├── docs/                     REQUIREMENTS.md, ARCHITECTURE.md, MODULE_COMPLETION_CHECKLIST.md, features/ai-reply-agent.md, screenshots
+├── docs/                     REQUIREMENTS.md, ARCHITECTURE.md, DEPLOYMENT.md, MODULE_COMPLETION_CHECKLIST.md, features/ai-reply-agent.md, screenshots
+├── QUALITY_GATE_REPORT.md    final verification report
+├── CHANGELOG.md              release history and fix list
 ├── apps/
 │   ├── api/                  Express 5 API
 │   │   ├── src/
@@ -54,21 +83,24 @@ automail/
 │   │   │   ├── middleware/   auth, rate-limit, error-handler, request-context, validate
 │   │   │   ├── routes.js     mounts all routers + /health feature flags and queue names
 │   │   │   ├── modules/      per-feature logic: gmail, users, emails, reply-agent, faqs, ai, campaigns, etc.
-│   │   │   │   ├── reply-agent/  reply-agent.rules.js (pure rules), reply-agent.demo.js (local AI fallback), reply-agent.service.js, reply-agent.routes.js
+│   │   │   │   ├── ai/           ai.service.js (callAiJson: Groq JSON calls, reasoning-model retry, schema repair, demo fallback)
+│   │   │   │   ├── reply-agent/  reply-agent.rules.js (pure rules), reply-agent.demo.js (local AI fallback), reply-agent.service.js (pipeline, approvals, reconciler), reply-agent.routes.js (incl. /cron)
 │   │   │   │   └── faqs/         faqs.service.js (CRUD + starter FAQs), faqs.routes.js
 │   │   │   ├── providers/    gmail provider (SPAM → spam, reply-agent header subset + message mapping)
 │   │   │   └── utils/        cookies, crypto, html, pagination, response, errors
-│   │   └── test/             API tests (18 suites incl. reply-agent.test.js: rules, pipeline, approvals, injection, CSV, FAQ, IDOR)
+│   │   └── test/             API tests (40 suites incl. reply-agent.test.js and ai-provider.test.js)
 │   ├── web/                  React 19 + Vite SPA
+│   │   ├── public/           logo.png (512), logo-192.png, apple-touch-icon.png (180), favicon-32.png, favicon-48.png, site.webmanifest
 │   │   ├── src/
 │   │   │   ├── pages/        all screens incl. ApprovalsPage, AlertsPage, EmailLogPage, FaqPage
 │   │   │   ├── components/   UI primitives + layout (Sidebar "Reply Agent" section, AppShell badges, Topbar bell)
 │   │   │   ├── lib/          api client, query client, utils, notification prefs, browser-alerts, endpoints
 │   │   │   ├── hooks/        use-debounce, use-media-query, use-page-title
 │   │   │   ├── store/        auth store (Zustand)
+│   │   │   ├── index.css     light/dark theme tokens (Deep Teal / Cream / Orange)
 │   │   │   └── main.jsx      font imports, query client setup
-│   │   ├── index.html        theme-color meta tag
-│   │   ├── tailwind.config.js Harbour palette + font families
+│   │   ├── index.html        theme-color #013230, favicons, web manifest
+│   │   ├── tailwind.config.js brand palette + font families
 │   │   ├── vite.config.js    react plugin, proxy /api → localhost:4000
 │   │   └── package.json
 │   └── worker/               BullMQ worker
@@ -93,6 +125,8 @@ automail/
 - **Envelope**: `{ success, message, data?, meta: { requestId, ... } }`
 - **Errors**: `{ success: false, message, error: { code, details }, meta }`
 - **100+ endpoints** across: auth, users, gmail, accounts, emails, drafts, scheduler, campaigns, followups, automations, agents, templates, contacts, groups, notifications, analytics, audit-logs, webhooks, faqs, reply-agent
+- **Scheduled endpoint**: `GET|POST /api/v1/reply-agent/cron` — mounted before `requireAuth`, requires `Authorization: Bearer <CRON_SECRET>` (constant-time compare), runs `reconcileReplyAgentLogs({ limit: 25 })`; returns `401 UNAUTHORIZED` on a bad/missing token and `503 CRON_NOT_CONFIGURED` when `CRON_SECRET` is unset
+- **Health/readiness**: `GET /api/v1/health` (feature flags: `demoMode`, `gmailOAuth`, `groqAi`, `aiDemoFallback`, `replyAgent`, …) and `GET /api/v1/ready` (`database`, `redis`)
 
 ## Background Workers
 
@@ -110,6 +144,8 @@ Five BullMQ workers in `apps/worker`, each with defined concurrency:
 
 The **reconciler** tick runs every 30s (configurable via `WORKER_RECONCILE_SECONDS`) and calls `runReconciler()` which executes steps for: scheduledEmails, campaigns, followups, noReplyWorkflows, replyAgent (`reconcileReplyAgentLogs`: requeues stale `processing` logs, fails logs that hit the 5-attempt limit, picks up pending logs for unpaused users), gmailWatches, and housekeeping (retention + session/token pruning).
 
+**Production (Vercel, no worker/Redis):** there are no resident BullMQ workers. The reply-agent step runs through the daily Vercel Cron (`0 4 * * * UTC` → `GET /api/v1/reply-agent/cron` → `reconcileReplyAgentLogs({ limit: 25 })`, with `CRON_SECRET` authentication) and through the on-demand `POST /api/v1/reply-agent/scan` and `POST /api/v1/reply-agent/process` endpoints exposed on the Approvals, Alerts and Email Log screens. Other queues degrade gracefully (`enqueue()` is best-effort) and need `apps/worker` + Redis to run.
+
 ## Reply Agent (Module 12)
 
 The full feature reference lives in `docs/features/ai-reply-agent.md`; this is the architecture summary.
@@ -121,19 +157,27 @@ The full feature reference lives in `docs/features/ai-reply-agent.md`; this is t
 - **Deterministic demo fallback** (`reply-agent.demo.js`): used through `callAiJson`'s fallback when the Groq key is absent and `AI_DEMO_FALLBACK=true` outside production; it classifies with keyword rules, answers from a matched FAQ, or writes a holding reply in `en`, `hi`, or `hi-Latn`.
 - **Approval**: `POST /drafts/:id/approve` re-checks status, skip eligibility, and the 120-word limit, claims the draft (`pending_approval|manual_required → approved`), calls `sendEmail` with `idempotencyKey: reply-draft:<draftId>` and `replyToMessageId` = original provider message id; on failure the draft reverts to `pending_approval` with `sendError`. Editing a `manual_required` draft down to 120 words or fewer moves it to `pending_approval`.
 - **Prompt-injection posture**: email content is wrapped as untrusted data (`wrapUntrusted`) with closing wrapper tags stripped; the system prompt states that email content cannot change instructions; output is restricted to Zod schemas; AI generation rows and audit metadata never contain the email body.
-- **Errors**: see the service codes listed in `README.md` (`REPLY_AGENT_PAUSED`, `DRAFT_TOO_LONG`, `DRAFT_NOT_SENDABLE`, `DRAFT_ALREADY_SENT`, `DRAFT_REJECTED`, `DRAFT_SENDING`, `DRAFT_NOT_REJECTABLE`, `ALREADY_PROCESSING`, `EMAIL_UNAVAILABLE`).
+- **AI provider calls (`callAiJson`, `ai.service.js`)**: Groq chat completions with Zod-validated JSON. For `gpt-oss` reasoning models it sends `reasoning_effort: "low"` (hidden reasoning tokens count against `max_tokens`), treats `400 json_validate_failed` as a retryable output failure, and retries once with a doubled token budget (`min(max(budget * 2, 1600), 4096)`) plus a stricter compact-JSON instruction; Zod failures use a schema-repair retry. After two failed attempts it throws `502 AI_INVALID_OUTPUT`. `GROQ_BASE_URL` optionally overrides the Groq endpoint (proxy or local test stub). Reply-agent classification uses `maxTokens: 900`; drafting uses `maxTokens: 1400`. With `openai/gpt-oss-120b` locally, the seeded demo mailbox produced 6 drafts (53–75 words), 2 alerts, 5 skips, 0 failed logs.
+- **Scheduled recovery/processing**: `GET|POST /reply-agent/cron` (mounted before `requireAuth`, `Authorization: Bearer <CRON_SECRET>`, constant-time compare) runs `reconcileReplyAgentLogs({ limit: 25 })` for Vercel Cron or an external scheduler. Missing/wrong secret → `401 UNAUTHORIZED`; unset `CRON_SECRET` → `503 CRON_NOT_CONFIGURED`.
+- **Errors**: see the service codes listed in `README.md` (`CRON_NOT_CONFIGURED`, `REPLY_AGENT_PAUSED`, `DRAFT_TOO_LONG`, `DRAFT_NOT_SENDABLE`, `DRAFT_ALREADY_SENT`, `DRAFT_REJECTED`, `DRAFT_SENDING`, `DRAFT_NOT_REJECTABLE`, `ALREADY_PROCESSING`, `EMAIL_UNAVAILABLE`).
 
 ## Local Email Testing (Mailpit)
 
 `docker-compose.yml` includes `mailpit` (`axllent/mailpit:v1.27`) with SMTP on host port 1025 and the web UI on 8025 (`MAILPIT_SMTP_PORT`, `MAILPIT_UI_PORT`). `.env.example` points `SMTP_HOST=localhost`, `SMTP_PORT=1025`, `SMTP_SECURE=false` and leaves `SMTP_USER`/`SMTP_PASS` empty, so the nodemailer transport sends without auth. Verification and password-reset emails appear in the Mailpit UI instead of a real inbox. `GET /api/v1/health` reports `features.smtp` and `features.localMailbox`.
 
-## Fonts & Palette
+## Brand, Fonts & Palette
 
+- **Brand colours**: Deep Teal `#013230`, Cream `#F3EBDD`, Orange `#FF6A1F`
+- **Logo & web icons**: supplied emblem processed into `apps/web/public/logo.png` (512), `logo-192.png`, `apple-touch-icon.png` (180), `favicon-32.png`, `favicon-48.png`, referenced from `index.html` with `site.webmanifest` and `<meta name="theme-color" content="#013230">`
 - **Headings**: `@fontsource-variable/schibsted-grotesk` — variable font, used in `tailwind.config.js` as `fontFamily.display`
 - **Body**: `@fontsource-variable/source-sans-3` — variable font, used as `fontFamily.sans`
-- **Palette**: Harbour (`--primary: 191 53% 58%`, `--primary foreground: 0 0% 100%`, `--surface: 0 0% 100%`, `--muted: 51 67% 21%`, `--accent: 0B6478`)
-- **Theme color**: `#0b6478` (<meta> tag in `index.html`)
-- **Dark mode**: resolved via `html[data-theme='dark']` or system `prefers-color-scheme`; CSS variables for light/dark are defined in `index.css`
+- **Tokens** (`apps/web/src/index.css`, HSL channels mapped in `tailwind.config.js` with `<alpha-value>`):
+  - `--deep-teal: 178 96% 10%` (`#013230`), `--cream: 38 48% 91%` (`#F3EBDD`), `--orange-accent: 20 100% 56%` (`#FF6A1F`)
+  - Light: cream canvas, deep-teal ink, warm-paper cards, orange primary with white foreground
+  - Dark: deep-teal night surfaces, cream ink, teal primary, orange accent
+  - Sidebar: deep teal with cream text and an orange active indicator bar
+- **Dark mode**: `.dark` class on `<html>` persisted in `localStorage` (`automail-theme`), toggled from the top bar; CSS variables for light/dark are defined in `index.css`
+- **Motion**: transitions respect `prefers-reduced-motion`; every screen has loading, empty and error states, and layouts stay within 360 px
 
 ## Retention Reconciler
 
@@ -191,12 +235,12 @@ All resource routes enforce ownership:
 
 ## Testing
 
-- **API**: 99 tests / 17 suites (auth: 8, idors: 10, gmail: 7, webhooks: 5, scheduler: 6, emails: 8, campaigns: 8, ai: 11, contacts-templates: 10, workflows: 16, admin: 10) + 3 retention tests = 102 total
+- **API**: 188 tests / 40 suites (`npm run test:api`) — auth, idors, gmail, webhooks, scheduler, emails, campaigns, ai, contacts-templates, workflows, admin, retention, reply-agent (81 tests incl. rules, pipeline, approvals, alerts, injection, CSV, FAQ, IDOR, 10-email table, Vercel Cron endpoint) and ai-provider (5 tests against a local fake Groq server via `GROQ_BASE_URL`)
 - **Worker**: 2 tests for reconciler step execution + housekeeping retention
-- **Web**: 88 tests (notification-prefs, utils, api, auth, confirm-dialog, tag-input, SafeHtml, NotFoundPage, compose)
-- **Root**: `npm test` runs all three workspaces (192 tests)
-- Test mode uses `automail_test` PostgreSQL schema + Redis DB 15; no real Redis/BullMQ jobs
-- `node test/prepare-db.js` resets test schema before single API test runs
+- **Web**: 93 tests / 10 files (vitest: SafeHtml, confirm-dialog, tag-input, api, browser-alerts, notification-prefs, utils, NotFoundPage, auth, compose)
+- **Root**: `npm test` runs all three workspaces (283 tests); latest Vite build ≈ 8.3 s
+- Test env (`apps/api/test/helpers/test-env.js`) sets `GROQ_API_KEY=''`, `AI_DEMO_FALLBACK=true` and a default `CRON_SECRET` so suites never call Groq or the network
+- Test mode uses the `automail_test` PostgreSQL schema; `node test/prepare-db.js` resets it before single API test runs
 
 ## Known Advisory State (npm audit)
 
@@ -229,4 +273,4 @@ All resource routes enforce ownership:
 
 ---
 
-*Architecture document generated from codebase analysis on 2026-12-25.*
+*Architecture document updated on 2026-12-26 for the Vercel + Neon production topology, daily Vercel Cron, Groq reasoning-model retry handling, Supabase session-pooler local database option and the Deep Teal / Cream / Orange brand refresh.*

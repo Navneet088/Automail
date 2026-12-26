@@ -181,7 +181,7 @@ export async function handleGmailCallback({ code, state, error }) {
 }
 
 export async function connectDemoAccount(userId, input = {}) {
-  if (!env.demoMode || env.isProduction) {
+  if (!env.demoMode) {
     throw forbidden('Demo mailbox connections are disabled. Connect a real Gmail account instead.', 'DEMO_DISABLED');
   }
   const user = await prisma.user.findUnique({ where: { id: userId } });

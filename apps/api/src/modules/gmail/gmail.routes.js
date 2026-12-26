@@ -34,7 +34,7 @@ gmailRouter.get('/callback', async (req, res) => {
 gmailRouter.get('/status', async (_req, res) => {
   return success(res, {
     oauthConfigured: Boolean(env.googleClientId && env.googleClientSecret),
-    demoMode: env.demoMode && !env.isProduction,
+    demoMode: env.demoMode,
     pubsubConfigured: Boolean(env.googlePubsubTopic),
   });
 });

@@ -4,77 +4,82 @@
 
 @layer base {
   :root {
-    /* Harbour palette: cool paper background, white surfaces, deep teal accent. */
-    --background: 204 33% 97%;
-    --foreground: 206 41% 12%;
-    --card: 0 0% 100%;
-    --card-foreground: 206 41% 12%;
-    --popover: 0 0% 100%;
-    --popover-foreground: 206 41% 12%;
-    --deep-teal: 171 50% 13%;    /* #013230 */
-    --cream: 40 20% 95%;         /* #F3EBDD */
-    --orange-accent: 24 100% 55%; /* #ff6A1F */
+    color-scheme: light;
+    /* AutoMail brand palette: Deep Teal #013230, Cream #F3EBDD, Orange #FF6A1F. */
+    --deep-teal: 178 96% 10%;
+    --cream: 38 48% 91%;
+    --orange-accent: 20 100% 56%;
+    --orange-accent-foreground: 0 0% 100%;
 
-    --primary: 171 50% 13%;      /* Deep teal */
-    --primary-foreground: 0 0% 100%;
-    --secondary: 40 20% 95%;     /* Cream */
-    --secondary-foreground: 38 15% 45%;
-    --muted: 171 15% 18%;        /* Slightly darker teal for text */
-    --muted-foreground: 38 15% 55%;
-    --accent: 24 100% 55%;       /* Orange accent */
+    /* Light theme: cream canvas, warm paper cards, deep teal ink, orange CTAs. */
+    --background: 38 48% 91%;        /* Cream #F3EBDD */
+    --foreground: 178 96% 10%;       /* Deep Teal #013230 */
+    --card: 40 60% 97%;              /* Warm paper lifted off the cream canvas */
+    --card-foreground: 178 96% 10%;
+    --popover: 40 65% 98%;
+    --popover-foreground: 178 96% 10%;
+    --primary: 178 96% 10%;          /* Deep Teal */
+    --primary-foreground: 40 55% 96%;
+    --secondary: 38 48% 91%;         /* Cream */
+    --secondary-foreground: 178 60% 16%;
+    --muted: 38 32% 86%;             /* Deeper sand for hovers and skeletons */
+    --muted-foreground: 178 22% 30%; /* Muted teal for secondary copy */
+    --accent: 20 100% 56%;           /* Orange #FF6A1F */
     --accent-foreground: 0 0% 100%;
-    --destructive: 0 74% 54%;
+    --destructive: 0 70% 47%;
     --destructive-foreground: 0 0% 100%;
-    --border: 201 29% 88%;
-    --input: 202 26% 82%;
-    --ring: 191 83% 26%;
-    --sidebar: 0 0% 100%;
-    --sidebar-foreground: 205 22% 32%;
-    --sidebar-active: 191 44% 92%;
-    --sidebar-border: 201 29% 91%;
-    --success: 152 62% 36%;
+    --border: 38 24% 80%;
+    --input: 38 24% 72%;
+    --ring: 178 96% 10%;
+    --sidebar: 178 96% 10%;          /* Deep Teal rail */
+    --sidebar-foreground: 38 48% 91%; /* Cream text on teal */
+    --sidebar-active: 178 72% 17%;
+    --sidebar-border: 178 65% 16%;
+    --success: 152 55% 32%;
     --success-foreground: 0 0% 100%;
-    --warning: 32 92% 48%;
-    --warning-foreground: 30 60% 14%;
-    --info: 205 85% 45%;
+    --warning: 32 92% 44%;
+    --warning-foreground: 30 60% 12%;
+    --info: 200 80% 38%;
     --info-foreground: 0 0% 100%;
     --radius: 0.75rem;
-    --chart-grid: #d9e4ea;
-    --chart-text: #5c6e7a;
+    --chart-grid: #dccfba;
+    --chart-text: #3f5f5c;
   }
 
   .dark {
-    --background: 206 33% 8%;
-    --foreground: 205 33% 93%;
-    --card: 206 33% 12%;
-    --card-foreground: 205 33% 93%;
-    --popover: 206 33% 13%;
-    --popover-foreground: 205 33% 93%;
-    --primary: 191 53% 58%;
-    --primary-foreground: 193 73% 9%;
-    --secondary: 204 32% 16%;
-    --secondary-foreground: 205 30% 92%;
-    --muted: 204 30% 14%;
-    --muted-foreground: 202 18% 67%;
-    --accent: 196 45% 16%;
-    --accent-foreground: 191 58% 78%;
+    color-scheme: dark;
+    /* Dark theme: deep teal night surfaces, cream ink, orange for calls to action. */
+    --background: 178 48% 7%;
+    --foreground: 38 42% 90%;
+    --card: 178 36% 10%;
+    --card-foreground: 38 42% 90%;
+    --popover: 178 38% 11%;
+    --popover-foreground: 38 42% 90%;
+    --primary: 174 52% 55%;
+    --primary-foreground: 178 60% 8%;
+    --secondary: 178 28% 16%;
+    --secondary-foreground: 38 38% 88%;
+    --muted: 178 26% 15%;
+    --muted-foreground: 174 16% 66%;
+    --accent: 20 100% 56%;
+    --accent-foreground: 178 60% 8%;
     --destructive: 0 72% 58%;
     --destructive-foreground: 0 0% 100%;
-    --border: 202 29% 20%;
-    --input: 202 30% 26%;
-    --ring: 191 53% 58%;
-    --sidebar: 203 37% 7%;
-    --sidebar-foreground: 204 20% 76%;
-    --sidebar-active: 196 45% 16%;
-    --sidebar-border: 204 30% 13%;
+    --border: 178 24% 20%;
+    --input: 178 24% 26%;
+    --ring: 20 100% 56%;
+    --sidebar: 178 52% 6%;
+    --sidebar-foreground: 38 35% 84%;
+    --sidebar-active: 178 40% 13%;
+    --sidebar-border: 178 30% 13%;
     --success: 152 55% 46%;
     --success-foreground: 150 60% 8%;
     --warning: 38 92% 55%;
     --warning-foreground: 30 60% 12%;
-    --info: 205 85% 62%;
+    --info: 200 85% 62%;
     --info-foreground: 210 60% 8%;
-    --chart-grid: #243742;
-    --chart-text: #93a6b2;
+    --chart-grid: #1b3a38;
+    --chart-text: #a9bdb6;
   }
 
   * {
@@ -131,16 +136,16 @@
   }
 
   .sidebar-link {
-    @apply relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-sidebar-foreground transition-colors hover:bg-sidebar-active hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring;
+    @apply relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-sidebar-foreground/75 transition-colors hover:bg-sidebar-active hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orangeAccent;
   }
 
   .sidebar-link-active {
-    @apply bg-sidebar-active text-foreground shadow-sm;
+    @apply bg-sidebar-active font-semibold text-sidebar-foreground shadow-sm;
   }
 
   .sidebar-link-active::before {
     content: '';
-    @apply absolute left-0 top-1/2 h-5 w-1 -translate-y-1/2 rounded-r-full bg-primary;
+    @apply absolute left-0 top-1/2 h-5 w-1 -translate-y-1/2 rounded-r-full bg-orangeAccent;
   }
 
   .input-base {
@@ -222,8 +227,8 @@
 
   .bg-auth-gradient {
     background-image:
-      radial-gradient(60rem 32rem at 110% -10%, hsl(var(--primary) / 0.16), transparent 62%),
-      radial-gradient(46rem 28rem at -10% 110%, hsl(var(--primary) / 0.1), transparent 60%),
+      radial-gradient(60rem 32rem at 110% -10%, hsl(var(--accent) / 0.2), transparent 62%),
+      radial-gradient(46rem 28rem at -10% 110%, hsl(var(--primary) / 0.16), transparent 60%),
       linear-gradient(160deg, hsl(var(--background)), hsl(var(--background)));
   }
 }

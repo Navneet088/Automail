@@ -291,7 +291,9 @@ export async function processEmailLog(logId, { ai = null } = {}) {
         schema: classifyOutputSchema,
         fallback: () => demoClassifyReply({ subject: log.subject, body: emailText }),
         temperature: 0.1,
-        maxTokens: 400,
+        // Reasoning models count hidden reasoning tokens against this budget; 400 was too tight
+        // and produced empty/invalid JSON errors on longer emails.
+        maxTokens: 900,
       });
     } catch (err) {
       await recordAiGeneration({
@@ -392,7 +394,7 @@ export async function processEmailLog(logId, { ai = null } = {}) {
         schema: draftOutputSchema,
         fallback: () => demoDraftReply({ email: demoEmail, category, language, faqs, feedback }),
         temperature: 0.25,
-        maxTokens: 900,
+        maxTokens: 1400,
       });
       return { ...result.data, model: result.model, usage: result };
     };

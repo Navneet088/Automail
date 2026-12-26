@@ -293,7 +293,7 @@ export default function AnalyticsPage() {
           </section>
 
           {/* Time-series charts */}
-          <section aria-label="Trends" className="grid gap-4 lg:grid-cols-2">
+          <section aria-label="Trends" className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <ChartCard
               title="Email volume"
               description="Inbound received vs. outbound sent per day"
@@ -377,7 +377,7 @@ export default function AnalyticsPage() {
           </section>
 
           {/* Audience + AI usage + recent activity */}
-          <section aria-label="Audience, AI usage and recent activity" className="grid gap-4 lg:grid-cols-3">
+          <section aria-label="Audience, AI usage and recent activity" className="grid grid-cols-1 gap-4 lg:grid-cols-3">
             <ChartCard
               title="Audience consent"
               description="Contacts by consent status (non-archived)"
@@ -516,7 +516,7 @@ export default function AnalyticsPage() {
           </section>
 
           {/* Operational breakdowns */}
-          <section aria-label="Operational breakdowns" className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <section aria-label="Operational breakdowns" className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
             <Card>
               <CardHeader className="pb-2">
                 <CardTitle className="flex items-center gap-2"><Megaphone className="h-4 w-4 text-violet-500" /> Campaigns</CardTitle>
