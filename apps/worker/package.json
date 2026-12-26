@@ -1,0 +1,21 @@
+{
+  "name": "@automail/worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/worker.js",
+  "scripts": {
+    "dev": "node --watch src/worker.js",
+    "start": "node src/worker.js",
+    "test": "node --test --test-concurrency=1 test/*.test.js"
+  },
+  "dependencies": {
+    "@automail/api": "1.0.0",
+    "@automail/shared": "1.0.0",
+    "@prisma/client": "6.19.3",
+    "bullmq": "5.81.6",
+    "dotenv": "17.2.3",
+    "ioredis": "6.2.0",
+    "luxon": "3.7.2"
+  }
+}

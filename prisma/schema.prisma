@@ -1,0 +1,687 @@
+// AutoMail database schema — PostgreSQL + Prisma ORM (JavaScript client)
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Users & authentication ──────────────────────────────────────────────────
+
+model User {
+  id                String   @id @default(cuid())
+  name              String
+  email             String   @unique
+  passwordHash      String
+  role              String   @default("user") // user | admin
+  status            String   @default("active") // active | disabled
+  emailVerifiedAt   DateTime?
+  avatarUrl         String?
+  timezone          String   @default("UTC")
+  preferences       Json     @default("{}")
+  lastLoginAt       DateTime?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  sessions             Session[]
+  verificationTokens   VerificationToken[]
+  oauthStates          OAuthState[]
+  connectedAccounts    ConnectedAccount[]
+  contacts             Contact[]
+  contactGroups        ContactGroup[]
+  templates            EmailTemplate[]
+  campaigns            Campaign[]
+  scheduledEmails      ScheduledEmail[]
+  followupSequences    FollowupSequence[]
+  followupEnrollments  FollowupEnrollment[]
+  workflows            AutomationWorkflow[]
+  automationExecutions AutomationExecution[]
+  aiGenerations        AiGeneration[]
+  notifications        Notification[]
+  auditLogs            AuditLog[]
+  usageRecords         UsageRecord[]
+  emailSends           EmailSend[]
+  agentRuns            AgentRun[]
+  faqs                 Faq[]
+  emailLogs            EmailLog[]
+  replyDrafts          ReplyDraft[]
+}
+
+model Session {
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshTokenHash String @unique
+  userAgent    String?
+  ipAddress    String?
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  lastUsedAt   DateTime  @default(now())
+  createdAt    DateTime  @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model VerificationToken {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      String // email_verification | password_reset
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, type])
+}
+
+model OAuthState {
+  id           String    @id @default(cuid())
+  state        String    @unique
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  codeVerifier String
+  redirectTo   String?
+  expiresAt    DateTime
+  usedAt       DateTime?
+  createdAt    DateTime  @default(now())
+
+  @@index([expiresAt])
+}
+
+// ─── Gmail accounts & mailbox data ───────────────────────────────────────────
+
+model ConnectedAccount {
+  id                     String    @id @default(cuid())
+  userId                 String
+  user                   User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider               String    @default("gmail")
+  providerAccountId      String
+  email                  String
+  displayName            String?
+  avatarUrl              String?
+  encryptedRefreshToken  String?
+  encryptedAccessToken   String?
+  scopes                 String[]  @default([])
+  syncCursor             String?
+  watchExpiration        DateTime?
+  watchResourceId        String?
+  status                 String    @default("connected") // connected | error | disconnected
+  lastSyncedAt           DateTime?
+  lastSyncError          String?
+  isDemo                 Boolean   @default(false)
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+
+  threads             EmailThread[]
+  messages            EmailMessage[]
+  labels              EmailLabel[]
+  campaigns           Campaign[]
+  scheduledEmails     ScheduledEmail[]
+  followupSequences   FollowupSequence[]
+  followupEnrollments FollowupEnrollment[]
+  emailSends          EmailSend[]
+  emailLogs           EmailLog[]
+
+  @@unique([userId, provider, providerAccountId])
+  @@index([userId, status])
+  @@index([email])
+}
+
+model EmailThread {
+  id                  String           @id @default(cuid())
+  connectedAccountId  String
+  connectedAccount    ConnectedAccount @relation(fields: [connectedAccountId], references: [id], onDelete: Cascade)
+  providerThreadId    String
+  subject             String           @default("")
+  snippet             String?
+  latestMessageAt     DateTime         @default(now())
+  messageCount        Int              @default(0)
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+
+  messages EmailMessage[]
+
+  @@unique([connectedAccountId, providerThreadId])
+  @@index([connectedAccountId, latestMessageAt])
+}
+
+model EmailMessage {
+  id                 String           @id @default(cuid())
+  threadId           String
+  thread             EmailThread      @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  connectedAccountId String
+  connectedAccount   ConnectedAccount @relation(fields: [connectedAccountId], references: [id], onDelete: Cascade)
+  providerMessageId  String
+  providerDraftId    String?
+  senderName         String?
+  senderEmail        String
+  recipients         Json             @default("{}") // { to: [], cc: [], bcc: [] }
+  subject            String           @default("")
+  snippet            String?
+  bodyText           String           @default("") @db.Text
+  bodyHtml           String?          @db.Text
+  receivedAt         DateTime         @default(now())
+  direction          String           @default("inbound") // inbound | outbound
+  readState          Boolean          @default(false)
+  isStarred          Boolean          @default(false)
+  isArchived         Boolean          @default(false)
+  isTrashed          Boolean          @default(false)
+  isDraft            Boolean          @default(false)
+  folder             String           @default("inbox") // inbox | sent | drafts | archive | trash | spam
+  providerLabelIds   String[]         @default([])
+  headers            Json?            // small subset of provider headers used by the reply agent (List-Unsubscribe, Precedence, Auto-Submitted, …)
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+
+  attachments EmailAttachment[]
+  labelLinks  MessageLabelLink[]
+  emailLog    EmailLog?
+
+  @@unique([connectedAccountId, providerMessageId])
+  @@index([connectedAccountId, folder, receivedAt])
+  @@index([threadId, receivedAt])
+  @@index([connectedAccountId, senderEmail])
+}
+
+model EmailAttachment {
+  id                   String       @id @default(cuid())
+  messageId            String
+  message              EmailMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  providerAttachmentId String?
+  filename             String
+  mimeType             String
+  size                 Int          @default(0)
+  contentId            String?
+  createdAt            DateTime     @default(now())
+
+  @@index([messageId])
+}
+
+model EmailLabel {
+  id                 String           @id @default(cuid())
+  connectedAccountId String
+  connectedAccount   ConnectedAccount @relation(fields: [connectedAccountId], references: [id], onDelete: Cascade)
+  providerLabelId    String
+  name               String
+  type               String           @default("user") // system | user
+  color              String?
+  createdAt          DateTime         @default(now())
+
+  links MessageLabelLink[]
+
+  @@unique([connectedAccountId, providerLabelId])
+}
+
+model MessageLabelLink {
+  messageId String
+  message   EmailMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  labelId   String
+  label     EmailLabel   @relation(fields: [labelId], references: [id], onDelete: Cascade)
+
+  @@id([messageId, labelId])
+  @@index([labelId])
+}
+
+// ─── Contacts & groups ───────────────────────────────────────────────────────
+
+model Contact {
+  id                String   @id @default(cuid())
+  userId            String
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  email             String
+  name              String   @default("")
+  company           String?
+  phone             String?
+  notes             String?
+  tags              String[] @default([])
+  customFields      Json     @default("{}")
+  source            String   @default("manual")
+  consentStatus     String   @default("subscribed") // subscribed | pending | unsubscribed
+  suppressionStatus String   @default("active") // active | suppressed | bounced
+  archived          Boolean  @default(false)
+  lastContactedAt   DateTime?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  groups             ContactGroupMember[]
+  campaignRecipients CampaignRecipient[]
+  followupEnrollments FollowupEnrollment[]
+
+  @@unique([userId, email])
+  @@index([userId, archived])
+  @@index([userId, name])
+}
+
+model ContactGroup {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name        String
+  description String?
+  color       String   @default("#6366f1")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  members ContactGroupMember[]
+
+  @@unique([userId, name])
+}
+
+model ContactGroupMember {
+  groupId   String
+  group     ContactGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  contactId String
+  contact   Contact      @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  addedAt   DateTime     @default(now())
+
+  @@id([groupId, contactId])
+  @@index([contactId])
+}
+
+// ─── Templates, campaigns, scheduling ────────────────────────────────────────
+
+model EmailTemplate {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name        String
+  description String?
+  category    String   @default("general")
+  subject     String
+  bodyHtml    String   @db.Text
+  bodyText    String   @db.Text
+  isArchived  Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  campaigns     Campaign[]
+  followupSteps FollowupStep[]
+
+  @@index([userId, isArchived])
+}
+
+model Campaign {
+  id                 String            @id @default(cuid())
+  userId             String
+  user               User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name               String
+  description        String?
+  status             String            @default("draft") // draft | scheduled | running | paused | completed | cancelled
+  templateId         String?
+  template           EmailTemplate?    @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  connectedAccountId String?
+  connectedAccount   ConnectedAccount? @relation(fields: [connectedAccountId], references: [id], onDelete: SetNull)
+  scheduledAt        DateTime?
+  startedAt          DateTime?
+  completedAt        DateTime?
+  sendIntervalSeconds Int              @default(5)
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  recipients CampaignRecipient[]
+
+  @@index([userId, status])
+}
+
+model CampaignRecipient {
+  id               String      @id @default(cuid())
+  campaignId       String
+  campaign         Campaign    @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  contactId        String
+  contact          Contact     @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  status           String      @default("pending") // pending | queued | sent | failed | skipped | unsubscribed
+  providerMessageId String?
+  error            String?
+  unsubscribeToken String      @unique @default(cuid())
+  queuedAt         DateTime?
+  processedAt      DateTime?
+  sentAt           DateTime?
+  createdAt        DateTime    @default(now())
+
+  @@unique([campaignId, contactId])
+  @@index([campaignId, status])
+}
+
+model ScheduledEmail {
+  id             String            @id @default(cuid())
+  userId         String
+  user           User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accountId      String
+  account        ConnectedAccount  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  payload        Json // { to, cc, bcc, subject, bodyHtml, bodyText, replyToMessageId? }
+  scheduledAt    DateTime
+  timezone       String            @default("UTC")
+  status         String            @default("pending") // pending | queued | sending | sent | cancelled | failed
+  idempotencyKey String
+  providerMessageId String?
+  error          String?
+  attempts       Int               @default(0)
+  bullJobId      String?
+  sentAt         DateTime?
+  cancelledAt    DateTime?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  @@unique([userId, idempotencyKey])
+  @@index([status, scheduledAt])
+  @@index([userId, status])
+}
+
+model EmailSend {
+  id                String           @id @default(cuid())
+  userId            String
+  user              User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accountId         String
+  account           ConnectedAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  idempotencyKey    String
+  providerMessageId String?
+  status            String           @default("sending") // sending | sent | failed
+  error             String?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  @@unique([userId, idempotencyKey])
+  @@index([accountId, createdAt])
+}
+
+// ─── Follow-ups ──────────────────────────────────────────────────────────────
+
+model FollowupSequence {
+  id              String            @id @default(cuid())
+  userId          String
+  user            User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name            String
+  description     String?
+  status          String            @default("draft") // draft | active | paused
+  accountId       String?
+  account         ConnectedAccount? @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  maxSteps        Int               @default(3)
+  stopOnReply     Boolean           @default(true)
+  draftFirst      Boolean           @default(true)
+  quietHoursStart Int?              // minutes from midnight, e.g. 1320 = 22:00
+  quietHoursEnd   Int?              // e.g. 480 = 08:00
+  timezone        String            @default("UTC")
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  steps       FollowupStep[]
+  enrollments FollowupEnrollment[]
+
+  @@index([userId, status])
+}
+
+model FollowupStep {
+  id           String         @id @default(cuid())
+  sequenceId   String
+  sequence     FollowupSequence @relation(fields: [sequenceId], references: [id], onDelete: Cascade)
+  stepOrder    Int
+  delayMinutes Int            @default(1440)
+  templateId   String
+  template     EmailTemplate  @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  subjectOverride String?
+  createdAt    DateTime       @default(now())
+
+  @@unique([sequenceId, stepOrder])
+}
+
+model FollowupEnrollment {
+  id          String           @id @default(cuid())
+  sequenceId  String
+  sequence    FollowupSequence @relation(fields: [sequenceId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contactId   String
+  contact     Contact          @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  accountId   String
+  account     ConnectedAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  status      String           @default("active") // active | awaiting_approval | completed | stopped | cancelled
+  currentStep Int              @default(0)
+  nextRunAt   DateTime?
+  lastSentAt  DateTime?
+  stopReason  String?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  events FollowupEvent[]
+
+  @@unique([sequenceId, contactId])
+  @@index([status, nextRunAt])
+}
+
+model FollowupEvent {
+  id                String           @id @default(cuid())
+  enrollmentId      String
+  enrollment        FollowupEnrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  stepOrder         Int
+  status            String // planned | drafted | awaiting_approval | sent | skipped | failed | stopped
+  scheduledFor      DateTime?
+  executedAt        DateTime?
+  providerMessageId String?
+  error             String?
+  detail            Json?
+  createdAt         DateTime         @default(now())
+
+  @@index([enrollmentId, stepOrder])
+}
+
+// ─── Automation & AI ─────────────────────────────────────────────────────────
+
+model AutomationWorkflow {
+  id              String   @id @default(cuid())
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name            String
+  description     String?
+  definitionJson  Json
+  status          String   @default("draft") // draft | active | paused
+  version         Int      @default(1)
+  lastRunAt       DateTime?
+  maxRunsPerDay   Int      @default(100)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  executions AutomationExecution[]
+
+  @@index([userId, status])
+}
+
+model AutomationExecution {
+  id          String             @id @default(cuid())
+  workflowId  String
+  workflow    AutomationWorkflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  trigger     String
+  status      String             @default("running") // running | success | failed | skipped
+  input       Json?
+  actions     Json?
+  error       String?
+  testMode    Boolean            @default(false)
+  startedAt   DateTime           @default(now())
+  finishedAt  DateTime?
+
+  @@index([workflowId, startedAt])
+  @@index([userId, startedAt])
+}
+
+model AiGeneration {
+  id               String   @id @default(cuid())
+  userId           String
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  task             String   // compose | rewrite | reply | summarize | classify | translate | subjects | ...
+  model            String
+  inputReference   Json?
+  output           Json?
+  status           String   @default("success") // success | failed
+  latencyMs        Int?
+  promptTokens     Int?
+  completionTokens Int?
+  error            String?
+  createdAt        DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([userId, task])
+}
+
+model AgentRun {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agentType   String // inbox_analysis | reply_assistant | followup_assistant | workflow_assistant | campaign_assistant
+  goal        String
+  status      String   @default("completed") // completed | awaiting_approval | approved | rejected | failed
+  steps       Json     @default("[]")
+  result      Json?
+  proposal    Json?
+  model       String?
+  error       String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([userId, createdAt])
+}
+
+// ─── AI reply agent (Module 12) & FAQs ──────────────────────────────────────
+
+model Faq {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  question  String
+  answer    String   @db.Text
+  category  String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  drafts    ReplyDraft[]
+
+  @@index([userId, isActive])
+  @@index([userId, updatedAt])
+}
+
+model EmailLog {
+  id                   String            @id @default(cuid())
+  userId               String
+  user                 User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  connectedAccountId   String
+  connectedAccount     ConnectedAccount  @relation(fields: [connectedAccountId], references: [id], onDelete: Cascade)
+  messageId            String // provider message id (Gmail id or demo id)
+  emailMessageId       String?           @unique
+  emailMessage         EmailMessage?     @relation(fields: [emailMessageId], references: [id], onDelete: SetNull)
+  sender               String
+  senderName           String?
+  subject              String            @default("")
+  category             String            @default("query") // query | meeting | complaint | urgent | spam
+  language             String            @default("en")
+  receivedAt           DateTime
+  processedAt          DateTime?
+  status               String            @default("pending") // pending | processing | processed | skipped | failed
+  skipReason           String? // no_reply | newsletter | auto_reply | spam
+  needsReply           Boolean           @default(true)
+  isAlert              Boolean           @default(false)
+  alertAt              DateTime?
+  alertAcknowledgedAt  DateTime?
+  summary              String?
+  model                String?
+  error                String?
+  attempts             Int               @default(0)
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
+
+  draft ReplyDraft?
+
+  @@unique([connectedAccountId, messageId])
+  @@index([userId, receivedAt])
+  @@index([userId, status])
+  @@index([userId, category])
+  @@index([status, createdAt])
+  @@index([userId, alertAcknowledgedAt])
+}
+
+model ReplyDraft {
+  id            String   @id @default(cuid())
+  logId         String   @unique
+  log           EmailLog @relation(fields: [logId], references: [id], onDelete: Cascade)
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subject       String   @default("")
+  body          String   @db.Text // current text shown to the reviewer (may be edited)
+  bodyHtml      String?  @db.Text
+  originalBody  String   @db.Text // AI output before any human edit
+  language      String   @default("en")
+  status        String   @default("pending_approval") // pending_approval | approved | sent | rejected | manual_required
+  approvedBy    String?
+  approvedAt    DateTime?
+  rejectedAt    DateTime?
+  sentAt        DateTime?
+  sentMessageId String?
+  sendError     String?
+  warnings      Json     @default("[]")
+  wordCount     Int      @default(0)
+  faqId         String?
+  faq           Faq?     @relation(fields: [faqId], references: [id], onDelete: SetNull)
+  editedByUser  Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([userId, status])
+  @@index([userId, updatedAt])
+}
+
+// ─── Activity, notifications, usage, webhooks ────────────────────────────────
+
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      String    @default("system")
+  title     String
+  message   String
+  link      String?
+  payload   Json?
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, readAt, createdAt])
+}
+
+model AuditLog {
+  id           String   @id @default(cuid())
+  userId       String?
+  user         User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action       String
+  resourceType String
+  resourceId   String?
+  metadata     Json?
+  ipAddress    String?
+  createdAt    DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([action])
+}
+
+model UsageRecord {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  feature   String
+  units     Float    @default(1)
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  @@index([userId, feature, createdAt])
+}
+
+model WebhookEvent {
+  id          String    @id @default(cuid())
+  provider    String
+  eventKey    String    @unique
+  payload     Json?
+  receivedAt  DateTime  @default(now())
+  processedAt DateTime?
+}

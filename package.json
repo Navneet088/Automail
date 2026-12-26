@@ -1,0 +1,40 @@
+{
+  "name": "automail",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "AutoMail — AI-powered email management and automation platform",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n api,worker,web -c cyan,magenta,green \"npm run dev -w @automail/api\" \"npm run dev -w @automail/worker\" \"npm run dev -w @automail/web\"",
+    "dev:api": "npm run dev -w @automail/api",
+    "dev:worker": "npm run dev -w @automail/worker",
+    "dev:web": "npm run dev -w @automail/web",
+    "build": "npm run build -w @automail/web",
+    "start:api": "npm run start -w @automail/api",
+    "start:worker": "npm run start -w @automail/worker",
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "db:push": "prisma db push",
+    "db:seed": "node prisma/seed.js",
+    "db:studio": "prisma studio",
+    "infra:up": "docker compose up -d postgres redis mailpit",
+    "infra:down": "docker compose down",
+    "infra:logs": "docker compose logs -f postgres redis mailpit",
+    "test": "npm run test -w @automail/api && npm run test -w @automail/worker && npm run test -w @automail/web",
+    "test:api": "npm run test -w @automail/api",
+    "test:worker": "npm run test -w @automail/worker",
+    "test:web": "npm run test -w @automail/web"
+  },
+  "devDependencies": {
+    "concurrently": "9.2.5",
+    "prisma": "6.19.3"
+  },
+  "engines": {
+    "node": ">=20.19.0"
+  }
+}
