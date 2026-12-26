@@ -36,6 +36,11 @@ export function sha256(value) {
   return crypto.createHash('sha256').update(String(value)).digest('hex');
 }
 
+/** PKCE S256 challenge: BASE64URL(SHA256(value)) without padding (43 chars). */
+export function sha256Base64Url(value) {
+  return crypto.createHash('sha256').update(String(value)).digest('base64url');
+}
+
 export function timingSafeEqual(a, b) {
   const bufA = Buffer.from(String(a));
   const bufB = Buffer.from(String(b));

@@ -1,8 +1,10 @@
 import './helpers/test-env.js';
 import test, { after, describe } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { http, prisma, createUser, connectDemo, expectError, closeTestResources } from './helpers/api.js';
 import { encrypt } from '../src/utils/crypto.js';
+import { createPkcePair } from '../src/providers/gmail/oauth.js';
 
 after(closeTestResources);
 
@@ -21,6 +23,16 @@ describe('Gmail OAuth state handling and account lifecycle', () => {
     assert.equal(res.body.data.demoMode, true);
     assert.equal(res.body.data.pubsubConfigured, false);
     assert.ok(!/client_secret|clientSecret|refresh/i.test(res.text), 'status must not expose OAuth credentials');
+  });
+
+  test('PKCE S256 challenge is BASE64URL(SHA256(verifier)), not a hex digest', () => {
+    const { codeVerifier, codeChallenge } = createPkcePair();
+    assert.match(codeVerifier, /^[A-Za-z0-9_-]{43,128}$/, 'code_verifier must be 43-128 unreserved characters');
+    const expected = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
+    assert.equal(codeChallenge, expected);
+    assert.match(codeChallenge, /^[A-Za-z0-9_-]{43}$/, 'S256 challenge must be 43 base64url chars');
+    assert.notEqual(codeChallenge, crypto.createHash('sha256').update(codeVerifier).digest('hex'));
+    assert.notEqual(createPkcePair().codeVerifier, codeVerifier, 'each attempt gets a fresh verifier');
   });
 
   test('connect without OAuth configuration fails cleanly and creates no state', async () => {

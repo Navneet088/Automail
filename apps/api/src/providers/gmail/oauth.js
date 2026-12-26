@@ -1,7 +1,8 @@
 import { google } from 'googleapis';
 import { env, gmailOAuthConfigured } from '../../config/env.js';
+import { logger } from '../../config/logger.js';
 import { AppError, badRequest } from '../../utils/errors.js';
-import { randomToken, sha256 } from '../../utils/crypto.js';
+import { randomToken, sha256Base64Url } from '../../utils/crypto.js';
 
 export const GMAIL_SCOPES = [
   'openid',
@@ -21,11 +22,17 @@ export function createOAuthClient() {
   return new google.auth.OAuth2(env.googleClientId, env.googleClientSecret, env.googleRedirectUri);
 }
 
+/** PKCE pair for one authorization attempt: code_challenge = BASE64URL(SHA256(code_verifier)). */
+export function createPkcePair() {
+  const codeVerifier = randomToken(48);
+  const codeChallenge = sha256Base64Url(codeVerifier);
+  return { codeVerifier, codeChallenge };
+}
+
 export function buildAuthorizationUrl(userId) {
   const client = createOAuthClient();
   const state = randomToken(32);
-  const codeVerifier = randomToken(48);
-  const codeChallenge = sha256(codeVerifier).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const { codeVerifier, codeChallenge } = createPkcePair();
   const url = client.generateAuthUrl({
     access_type: 'offline',
     prompt: 'consent',
@@ -50,6 +57,15 @@ export async function exchangeCode(code, codeVerifier) {
     const { tokens } = await client.getToken({ code, codeVerifier, redirect_uri: env.googleRedirectUri });
     return tokens;
   } catch (err) {
+    const data = err?.response?.data || {};
+    logger.warn(
+      {
+        err: String(err?.message || '').slice(0, 200),
+        googleError: data.error || undefined,
+        googleErrorDescription: data.error_description ? String(data.error_description).slice(0, 200) : undefined,
+      },
+      'Google OAuth code exchange failed',
+    );
     throw new AppError(400, 'GMAIL_OAUTH_EXCHANGE_FAILED', 'Google rejected the authorization code. Please try connecting again.');
   }
 }
