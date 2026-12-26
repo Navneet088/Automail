@@ -43,7 +43,7 @@ Legend: ✅ delivered and verified · ⚠️ delivered with a documented deploym
 
 ## Module 2 — Gmail account integration ✅
 
-- [x] Google OAuth 2.0 with PKCE (`state` + `code_challenge` stored server-side in `OAuthState`)
+- [x] Google OAuth 2.0 with PKCE (`state` + encrypted `code_verifier` stored server-side in `OAuthState`; `code_challenge = BASE64URL(SHA256(code_verifier))`, 43 chars; fixed in `e3bf82c`)
 - [x] AES-256-GCM encrypted refresh tokens (`TOKEN_ENCRYPTION_KEY`)
 - [x] Disconnect revokes the Google token and cascades local data
 - [x] Gmail inbox **and spam** sync; `SPAM` → folder `spam`; reply-agent header subset stored
