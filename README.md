@@ -35,8 +35,8 @@ AutoMail helps you manage, automate, and get assistance with your email workflow
 **Backend**: Node.js + Express 5 + Prisma ORM + PostgreSQL  
 **Auth**: bcrypt, JWT short-lived access + rotating opaque refresh in HttpOnly cookie  
 **Database**: PostgreSQL — Docker (host port 55432), a hosted Supabase Postgres (session pooler) or Neon Postgres in production; Redis (Docker host port 6379; not required in production)  
-**Queue**: BullMQ 5.81.6 for background jobs (gmail-sync, scheduled-email, campaign, automation, ai-reply, plus API-side send/AI/notification queues); on serverless production a daily Vercel Cron plus on-demand actions cover the reply agent  
-**Gmail**: OAuth 2.0 + Gmail API + Pub/Sub push notifications; inbox and spam folders are synced  
+**Queue**: BullMQ 5.81.6 for background jobs (gmail-sync, scheduled-email, campaign, automation, ai-reply, plus API-side send/AI/notification queues); on serverless production (`QUEUE_MODE=inline`) `enqueue()` is a no-op, Gmail sync runs bounded inside the API request, and a daily Vercel Cron plus on-demand actions cover the reply agent  
+**Gmail**: OAuth 2.0 + Gmail API + Pub/Sub push notifications; inbox and spam folders are synced (on Vercel: bounded first pass on connect, then **Sync now** / inbox **Refresh**)  
 **AI**: Groq SDK with `openai/gpt-oss-20b` model by default (`openai/gpt-oss-120b` also verified), reasoning-aware JSON retries, demo fallback enabled for local dev, tests and the hosted demo  
 **Local mail catcher**: Mailpit (`axllent/mailpit:v1.27`) on SMTP `1025`, web UI `http://localhost:8025`  
 **Export**: `/users/me/export` returns `emailLabels`, `emailThreads`, `emailMessages` with attachment metadata  
@@ -96,9 +96,9 @@ If the local database was seeded before FAQs existed, run `npm run db:seed` agai
 | Scheduler | Vercel Cron daily at `04:00 UTC` → `GET /api/v1/reply-agent/cron` with `Authorization: Bearer <CRON_SECRET>`; **Scan inbox** / **Process queued** also work on demand |
 | Demo login | `demo@automail.local` / `AutoMailDemo#2026` |
 
-What works on the hosted demo: login/refresh (Secure HttpOnly cookie), the full dashboard, inbox (seeded demo mailbox), Approvals (scan → process → review/edit → approve/reject), Alerts (acknowledge), Email Log (filters, CSV export), FAQs (create/edit/delete), templates, contacts, workflows, campaigns and agents in demo mode, plus connecting a real Gmail mailbox from **Settings → Connected Gmail Accounts → Connect Gmail** (the Google account must be added as an OAuth test user or the Google Cloud app published).
+What works on the hosted demo: login/refresh (Secure HttpOnly cookie), the full dashboard, inbox (seeded demo mailbox), Approvals (scan → process → review/edit → approve/reject), Alerts (acknowledge), Email Log (filters, CSV export), FAQs (create/edit/delete), templates, contacts, workflows, campaigns and agents in demo mode, plus connecting a real Gmail mailbox from **Settings → Connected Gmail Accounts → Connect Gmail** (the Google account must be added as an OAuth test user or the Google Cloud app published). On Vercel the connect callback performs a bounded initial Gmail sync (newest 50 regular messages with inbox first, plus 10 spam) so the inbox is populated immediately; newer mail arrives when you press **Sync now** in Settings or **Refresh** in the inbox.
 
-What is intentionally limited on Vercel (Hobby plan): there is no Redis or resident BullMQ worker, so scheduled emails, campaigns, follow-ups, automations and Gmail push sync only run when `apps/worker` is hosted separately with Redis; Groq AI still runs in demo fallback until `GROQ_API_KEY` is added to Vercel. See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for the full topology, env var table, migration/seed commands and troubleshooting.
+What is intentionally limited on Vercel (Hobby plan): there is no Redis or resident BullMQ worker, so scheduled emails, campaigns, follow-ups, automations, continuous Gmail push sync and retention pruning only run when `apps/worker` is hosted separately with Redis; Gmail sync on Vercel is on-demand (connect, **Sync now**, inbox **Refresh**); Groq AI still runs in demo fallback until `GROQ_API_KEY` is added to Vercel. See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for the full topology, env var table, migration/seed commands and troubleshooting.
 
 ## Architecture
 
@@ -131,7 +131,7 @@ See `.env.example` for all supported variables. Key categories:
 
 | Category | Variables |
 |---|---|
-| **Database & queue** | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_PORT=55432`, `REDIS_PORT=6379`, `DATABASE_URL`, `REDIS_URL` |
+| **Database & queue** | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_PORT=55432`, `REDIS_PORT=6379`, `DATABASE_URL`, `REDIS_URL`, `QUEUE_MODE` (`queue` or `inline`; defaults to `inline` on Vercel / without `REDIS_URL`, `queue` with `REDIS_URL` or under tests) |
 | **Auth** | `ACCESS_TOKEN_SECRET` (min 32 chars), `TOKEN_ENCRYPTION_KEY` (64 hex or 32-byte base64), `ACCESS_TOKEN_TTL=15m`, `REFRESH_TOKEN_TTL_DAYS=30` |
 | **Google OAuth / Gmail** | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI=http://localhost:4000/api/v1/gmail/callback` |
 | **AI (Groq)** | `GROQ_API_KEY`, `GROQ_MODEL=openai/gpt-oss-20b`, `GROQ_BASE_URL` (optional proxy/test override), `AI_DEMO_FALLBACK=true` |
@@ -244,12 +244,12 @@ Full endpoint list includes: auth, users, gmail, accounts, emails, drafts, sched
 
 ```bash
 # Root-level (runs all workspaces)
-npm test     # API 188 tests / 40 suites + worker 2 tests + web 93 tests (283 total)
+npm test     # API 191 tests / 40 suites + worker 2 tests + web 95 tests (288 total)
 
 # Individual workspaces
-npm run test:api    # 188 tests / 40 suites (includes reply-agent.test.js: 81 tests, ai-provider.test.js: 5 tests)
+npm run test:api    # 191 tests / 40 suites (includes gmail.test.js: 10 tests, reply-agent.test.js: 81 tests, ai-provider.test.js: 5 tests)
 npm run test:worker # 2 tests
-npm run test:web    # 10 files / 93 tests (vitest)
+npm run test:web    # 11 files / 95 tests (vitest)
 
 # Single API file (after preparing test DB)
 cd apps/api
@@ -272,7 +272,7 @@ node --test --test-concurrency=1 test/<file>.test.js
 
 ## Known Limitations
 
-- **Hosted demo (Vercel Hobby)** has no Redis or resident BullMQ worker: the reply agent runs via the daily Vercel Cron (`04:00 UTC`) and the on-demand **Scan inbox** / **Process queued** actions; scheduled email, campaigns, follow-ups, automations and Gmail push sync need `apps/worker` hosted with Redis; retention pruning is worker-driven and therefore not automatic on Vercel
+- **Hosted demo (Vercel Hobby)** has no Redis or resident BullMQ worker: the reply agent runs via the daily Vercel Cron (`04:00 UTC`) and the on-demand **Scan inbox** / **Process queued** actions; Gmail sync runs inline on connect, **Sync now** and inbox **Refresh** (bounded first pass: newest 50 regular messages with inbox first + 10 spam, then incremental history sync on later refreshes) rather than continuously; scheduled email, campaigns, follow-ups, automations and Gmail push sync need `apps/worker` hosted with Redis; retention pruning is worker-driven and therefore not automatic on Vercel
 - **Hosted demo credentials**: Google OAuth env vars (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`) are set on Vercel so `/health` reports `gmailOAuth: true` and Gmail OAuth authorize URLs reach Google sign-in. `GROQ_API_KEY` is not set on Vercel, so `/health` reports `groqAi: false` and AI runs in deterministic demo fallback (`model: demo-local`); `DEMO_MODE=true` and `AI_DEMO_FALLBACK=true` are explicit opt-ins for this demo
 - Gmail OAuth/Groq/PubSub require user-supplied credentials (env empty in `.env.example`); register the matching redirect URI (`http://localhost:4000/api/v1/gmail/callback` locally, `https://automail-cyan.vercel.app/api/v1/gmail/callback` in production) on the Google Cloud OAuth client
 - Gmail OAuth with an unverified Google Cloud app returns `403 access_denied` until your Google account is added as an OAuth test user (or the app is published); use `DEMO_MODE=true` locally to explore without Google credentials

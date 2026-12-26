@@ -22,7 +22,7 @@ FAQs are managed per user (`/faq` screen) and are the only source of factual ans
 - **Demo mailbox**: onboarding connects a seeded demo mailbox and registers its 11 inbound inbox/spam emails as reply logs, including a complaint, an urgent checkout outage, a newsletter and spam messages.
 - **Manual scan**: `POST /api/v1/reply-agent/scan` registers recent inbound inbox/spam emails that do not have a log yet.
 - Logs are deduplicated by `(connectedAccountId, messageId)` and by `emailMessageId`, so re-syncing never creates a second log.
-- New logs are queued on the `ai-reply` BullMQ queue; the worker also polls for pending logs every reconciler tick (30 s). On a deployment without a worker (for example Vercel), the **Process queued work** button (`POST /reply-agent/process`) runs the same code inline, and a daily Vercel Cron (`0 4 * * *`) calls `GET|POST /api/v1/reply-agent/cron` with `Authorization: Bearer <CRON_SECRET>` to run `reconcileReplyAgentLogs({ limit: 25 })` — recovering stale `processing` logs and processing up to 25 pending logs. Without the header the route returns `401`; when `CRON_SECRET` is unset it fails closed with `503 CRON_NOT_CONFIGURED`.
+- New logs are queued on the `ai-reply` BullMQ queue; the worker also polls for pending logs every reconciler tick (30 s). On a deployment without a worker (for example Vercel, `QUEUE_MODE=inline`), `enqueue()` is an instant no-op and the **Process queued work** button (`POST /reply-agent/process`) runs the same code inline, and a daily Vercel Cron (`0 4 * * *`) calls `GET|POST /api/v1/reply-agent/cron` with `Authorization: Bearer <CRON_SECRET>` to run `reconcileReplyAgentLogs({ limit: 25 })` — recovering stale `processing` logs and processing up to 25 pending logs. Inline Gmail sync (connect, **Sync now**, inbox **Refresh**) registers the same `pending` logs; capped at 25 per initial pass. Without the header the route returns `401`; when `CRON_SECRET` is unset it fails closed with `503 CRON_NOT_CONFIGURED`.
 
 ### 2.2 Pre-AI skip rules
 
@@ -236,9 +236,9 @@ Other edge cases:
 ## 7. Tests
 
 ```bash
-npm test -w @automail/api      # full API suite (188 tests / 40 suites), includes test/reply-agent.test.js (81 tests) and test/ai-provider.test.js (5 tests)
+npm test -w @automail/api      # full API suite (191 tests / 40 suites), includes test/reply-agent.test.js (81 tests), test/gmail.test.js (10 tests) and test/ai-provider.test.js (5 tests)
 npm test -w @automail/worker   # worker processor + reconciler tests (2 tests)
-npm test -w @automail/web      # Vitest suite (10 files, 93 tests)
+npm test -w @automail/web      # Vitest suite (11 files, 95 tests)
 ```
 
 `apps/api/test/ai-provider.test.js` runs `callAiJson` against a local fake Groq HTTP server (`GROQ_BASE_URL`): `reasoning_effort: "low"` for `gpt-oss`, retry with a doubled budget on `400 json_validate_failed`, schema repair, `AI_INVALID_OUTPUT` after two failures, `401`/`429`/`503` error mapping, and no `reasoning_effort` for non-reasoning models.

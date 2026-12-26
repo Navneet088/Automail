@@ -9,7 +9,7 @@ Legend: ✅ delivered and verified · ⚠️ delivered with a documented deploym
 | # | Module | Status | Primary tests / evidence |
 |---|---|---|---|
 | 1 | Authentication & user accounts | ✅ | `auth.test.js` (8), `admin.test.js` (10), `idors.test.js` (10); live login/refresh |
-| 2 | Gmail account integration | ✅ | `gmail.test.js` (7), `webhooks.test.js` (5); demo mailbox + real OAuth code path |
+| 2 | Gmail account integration | ✅ | `gmail.test.js` (10), `webhooks.test.js` (5); demo mailbox + real OAuth code path + inline sync |
 | 3 | Inbox & email operations | ✅ | `emails.test.js` (8); Inbox screen at 360 px |
 | 4 | AI email assistant | ✅ | `ai.test.js` (11), `ai-provider.test.js` (5) |
 | 5 | Scheduler | ⚠️ | `scheduler.test.js` (6); delivery needs the worker + Redis |
@@ -19,14 +19,14 @@ Legend: ✅ delivered and verified · ⚠️ delivered with a documented deploym
 | 9 | Visual workflow builder | ✅ | `workflows.test.js` (16); `WorkflowBuilderPage` |
 | 10 | AI agents | ✅ | `ai.test.js`, `workflows.test.js`; proposal-only with approval |
 | 11 | Analytics, notifications, audit & admin | ✅ | `admin.test.js` (10), `retention.test.js` (3), web tests; charts fixed for 360 px |
-| 12 | AI reply agent + FAQs | ✅ | `reply-agent.test.js` (81), `ai-provider.test.js` (5), worker tests (2), web tests (93) |
+| 12 | AI reply agent + FAQs | ✅ | `reply-agent.test.js` (81), `ai-provider.test.js` (5), worker tests (2), web tests (95) |
 | — | Mailpit local email testing | ✅ | Docker Compose `mailpit`; `/health` `features.smtp`, `localMailbox` |
 | — | Security, privacy, retention, export | ✅ | IDOR ownership tests, CSV formula neutralisation, retention tests |
-| — | Brand & responsive UI | ✅ | Brand assets, light/dark tokens, 14 production screenshots (820 px, 360 px) |
+| — | Brand & responsive UI | ✅ | Brand assets, light/dark tokens, 14 production screenshots (820 px, 360 px), Settings 360 px overflow fixed (`c9802c5`) with `SettingsLayout.test.jsx` |
 | — | Hosted deployment (Vercel + Neon + Cron) | ✅ | `docs/DEPLOYMENT.md`, live checks in `QUALITY_GATE_REPORT.md` |
 | — | Documentation set | ✅ | `README.md`, `docs/*`, `CHANGELOG.md`, `QUALITY_GATE_REPORT.md` |
 
-**Automated tests:** 283 passing — API 188 tests / 40 suites, worker 2 tests, web 93 tests / 10 files. **Build:** Vite build 8.32 s.
+**Automated tests:** 288 passing — API 191 tests / 40 suites, worker 2 tests, web 95 tests / 11 files. **Build:** Vite build succeeds (12.99 s in a clean worktree; 9.86 s local incremental).
 
 ---
 
@@ -47,11 +47,14 @@ Legend: ✅ delivered and verified · ⚠️ delivered with a documented deploym
 - [x] AES-256-GCM encrypted refresh tokens (`TOKEN_ENCRYPTION_KEY`)
 - [x] Disconnect revokes the Google token and cascades local data
 - [x] Gmail inbox **and spam** sync; `SPAM` → folder `spam`; reply-agent header subset stored
+- [x] Queue-less (Vercel) sync: `QUEUE_MODE=inline` makes `enqueue()` an instant no-op; initial sync runs bounded inside the OAuth callback / `POST /accounts/:id/sync` (newest 50 regular messages with inbox first + 10 spam, 15 s fetch budget, concurrency 4) and returns `200 { status: 'synced', queued: false, ... }`; `202 queued` is unchanged when Redis + worker are present
+- [x] Web sync controls: **Sync now** (Settings → Connected Gmail Accounts) and Inbox **Refresh** call the sync endpoint; `useAutoSyncMailboxes` syncs connected accounts with `lastSyncedAt: null` once per browser session in inline mode
 - [x] Pub/Sub webhook with OIDC/shared-secret verification and idempotent event dedup
 - [x] Disposable demo Gmail provider (`DEMO_MODE=true`) with a realistic seeded mailbox (16 messages)
-- [x] `/health` feature flags: `demoMode`, `gmailOAuth`, `groqAi`, `aiDemoFallback`, `pubsub`, `smtp`, `localMailbox`, `replyAgent`
+- [x] `/health` feature flags: `demoMode`, `queueMode`, `gmailOAuth`, `groqAi`, `aiDemoFallback`, `pubsub`, `smtp`, `localMailbox`, `replyAgent`; `/gmail/status` reports `queueMode`
 - [x] Google OAuth configured on local `.env` and Vercel production (`gmailOAuth: true`, `/gmail/status` → `oauthConfigured: true`); authorize URL reaches Google sign-in with the production redirect URI and PKCE `S256`
 - [ ] _Caveat:_ completing consent requires a test-user Google account (OAuth consent screen → Audience / Test users) or a published Google Cloud app — unverified apps return `403 access_denied` after account selection; the consent round-trip itself needs the user's own Google login
+- [ ] _Caveat (hosted Vercel):_ without Redis/worker, Gmail sync is on-demand (connect, **Sync now**, inbox **Refresh**) and the first pass is capped at 60 messages; continuous background/history sync needs `apps/worker` + Redis + Pub/Sub
 - ➖ Outlook / Microsoft Graph — out of scope (Gmail-first by design)
 
 ## Module 3 — Inbox & email operations ✅

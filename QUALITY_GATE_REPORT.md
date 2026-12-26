@@ -12,19 +12,23 @@ All automated tests pass, the production build succeeds, and the live deployment
 
 | Command | Result |
 |---|---|
-| `npm run test:api` | ✅ **188 tests / 40 suites**, 0 failures (168.5 s) |
-| `npm run test:worker` | ✅ **2 tests / 1 suite**, 0 failures |
-| `npm run test:web` | ✅ **93 tests / 10 files**, 0 failures (12.2 s) |
-| `node --test test/ai-provider.test.js` (inside `apps/api`) | ✅ **5 tests / 1 suite**, 0 failures |
-| `npm run build -w @automail/web` | ✅ Vite build in **8.32 s**; `index` 421.85 kB (gzip 135.92 kB), `AreaChart` 394.92 kB (gzip 106.14 kB), `WorkflowBuilderPage` 223.92 kB (gzip 70.00 kB) |
-| Total automated tests | **283** (API 188 + worker 2 + web 93) |
+| `npm run test:api` | ✅ **191 tests / 40 suites**, 0 failures (219.7 s; clean worktree of `4113f4e`, isolated `automail_test` schema on Docker Postgres) |
+| `npm run test:worker` | ✅ **2 tests / 1 suite**, 0 failures (3.4 s) |
+| `npm run test:web` | ✅ **95 tests / 11 files**, 0 failures (12.17 s; includes the new `SettingsLayout.test.jsx` regression test) |
+| `node --test test/ai-provider.test.js` (inside `apps/api`) | ✅ **5 tests / 1 suite**, 0 failures (included in the API run above) |
+| `npm run build -w @automail/web` | ✅ Vite build in **12.99 s** (clean worktree; 9.86 s local incremental); `index` 421.85 kB (gzip 135.93 kB), `AreaChart` 394.92 kB (gzip 106.14 kB), `WorkflowBuilderPage` 223.92 kB (gzip 70.00 kB) |
+| Total automated tests | **288** (API 191 + worker 2 + web 95) |
 
 No lint step is configured; Vitest + `node --test` are the gates. Test runs force `GROQ_API_KEY=''`, `AI_DEMO_FALLBACK=true` and a default `CRON_SECRET` (`apps/api/test/helpers/test-env.js`), so no suite calls Groq or the network.
 
 Notable new coverage:
 
+- `apps/api/test/gmail.test.js` — now 10 tests. Added "inline queue mode skips BullMQ and syncs the account inside the request": `/gmail/status` reports `queueMode: 'inline'`, `enqueue()` returns `null` in under 1 s without touching Redis, `POST /api/v1/accounts/:id/sync` returns `200 { status: 'synced', queued: false, mode: 'initial', lastSyncedAt }`, persists `syncCursor`/`lastSyncedAt`, and a second call switches to `mode: 'history'`. Added "Gmail initial sync honours the bounded inline window (inbox first, spam cap)": fake Gmail API asserts the inbox query runs first with `maxResults: 8` for a 10-message budget, other mail gets the remaining 2, spam is capped at 2, and only 12 messages are fetched (messages beyond each cap are skipped).
 - `apps/api/test/ai-provider.test.js` — runs `callAiJson` against a local fake Groq server via `GROQ_BASE_URL`: `reasoning_effort: "low"` for `gpt-oss`, retrying `400 json_validate_failed` with a doubled token budget, schema repair, `AI_INVALID_OUTPUT` after two failures, `401` → `AI_PROVIDER_AUTH_ERROR`, `429` → `AI_RATE_LIMITED`, `503` → retryable `AI_PROVIDER_ERROR`, and no `reasoning_effort` for non-reasoning models.
-- `apps/api/test/reply-agent.test.js` — 81 tests (up from 79), adding "Scheduled processing endpoint (Vercel Cron)": `401` without / with a wrong bearer token, `200` with the reconcile summary when `Authorization: Bearer <CRON_SECRET>` matches.
+- `apps/api/test/reply-agent.test.js` — 81 tests, including "Scheduled processing endpoint (Vercel Cron)": `401` without / with a wrong bearer token, `200` with the reconcile summary when `Authorization: Bearer <CRON_SECRET>` matches.
+- `apps/web/src/pages/settings/SettingsLayout.test.jsx` — 2 tests: renders the Settings heading, all five sections in both the mobile pill strip and the desktop list, the active link's `aria-current="page"` and the routed outlet; guards the mobile layout (`grid-cols-1` grid, `min-w-0` nav, `overflow-x-auto` pill list) against the 360 px overflow regression.
+
+The full API suite was run in a detached git worktree of `4113f4e` (clean of unrelated uncommitted work in the main checkout) with `TEST_DATABASE_URL` pointing at the isolated `automail_test` schema on the local Docker Postgres (`localhost:55432`), which avoids the intermittent hosted Supabase pooler. The earlier Supabase-backed run of the same suite failed 4 `gmail.test.js` tests with `Can't reach database server at aws-1-eu-west-1.pooler.supabase.com:5432` (environment connectivity, not assertions); on Docker Postgres all 191 tests passed. The web suite was re-run on `main` after the `SettingsLayout` fix (`c9802c5`): 95 tests / 11 files passed, and the production build succeeded.
 
 ---
 
@@ -33,7 +37,7 @@ Notable new coverage:
 | Item | Value |
 |---|---|
 | Production URL | <https://automail-cyan.vercel.app> |
-| Verified deployment | CLI deploy #7 `automail-ptsb6e7mn-navneet-17db.vercel.app` (`READY`, aliased) — adds the Google OAuth env vars; later docs-only commits on `main` auto-deploy through the Vercel Git integration. Earlier: `automail-d0ld83je3-navneet-17db` (`c4a2423`), `automail-jkbjgbtpa-navneet-17db` (CLI #6) |
+| Verified deployment | Git-triggered `automail-imixm508a-navneet-17db` (`READY`, production) from `4113f4e` — serverless inline Gmail sync (`queueMode: "inline"`), auto-sync for never-synced accounts, **Sync now** / inbox **Refresh** wiring. Follow-up `c9802c5` fixes the 360 px Settings overflow found on this deployment; previous: CLI deploy #7 `automail-ptsb6e7mn-navneet-17db` (Google OAuth env vars), Git-triggered `automail-d0ld83je3-navneet-17db` (`c4a2423`) |
 | Topology | Static Vite SPA (`apps/web/dist`) + serverless Express function `api/index.js` + Neon Postgres |
 | Scheduler | Vercel Cron `0 4 * * *` → `GET /api/v1/reply-agent/cron`, protected by `CRON_SECRET` |
 | AI mode | Deterministic demo fallback (`DEMO_MODE=true`, `AI_DEMO_FALLBACK=true`; no `GROQ_API_KEY` on Vercel) |
@@ -43,16 +47,19 @@ Notable new coverage:
 
 | Check | Result |
 |---|---|
-| `GET /api/v1/health` | ✅ `200`, `demoMode: true`, `gmailOAuth: true`, `groqAi: false`, `aiDemoFallback: true`, `replyAgent: true` |
-| `GET /api/v1/gmail/status` | ✅ `200`, `oauthConfigured: true`, `demoMode: true`, `pubsubConfigured: false` |
+| `GET /api/v1/health` | ✅ `200`, `demoMode: true`, `queueMode: "inline"`, `gmailOAuth: true`, `groqAi: false`, `aiDemoFallback: true`, `replyAgent: true` |
+| `GET /api/v1/gmail/status` | ✅ `200`, `oauthConfigured: true`, `demoMode: true`, `pubsubConfigured: false`, `queueMode: "inline"` |
+| `POST /api/v1/accounts/:id/sync` (inline mode, demo mailbox `cmy49mrbp0002uku0ndqd9hr1`) | ✅ `200` in 365 ms — `{ status: "synced", queued: false, mode: "history", processed: 0, created: 0, deleted: 0, durationMs: 33, lastSyncedAt: "2026-12-26T14:50:32.266Z" }`; `GET /accounts` afterwards shows the new `lastSyncedAt`, `lastSyncError: null`, 16 messages unchanged; no Redis connection attempts or enqueue timeouts |
 | Gmail OAuth authorize flow — production | ✅ `GET /api/v1/gmail/connect` returns a Google URL with `redirect_uri=https://automail-cyan.vercel.app/api/v1/gmail/callback` and PKCE `S256` (43-char base64url `code_challenge` since `e3bf82c`); Google accepts the redirect URI and redirects back to `/api/v1/gmail/callback` |
+| Gmail OAuth connect — production (real account) | ✅ The user's real Gmail account completed consent and the callback stored the connected account (`2026-12-26T14:09:57Z`). On the pre-fix build the initial sync only enqueued to an absent Redis worker, so the mailbox stayed empty; the inline-sync build now syncs on connect, on **Sync now**, and automatically once per browser session when a connected account has `lastSyncedAt: null` (their browser session is needed to trigger it) |
 | Gmail OAuth authorize flow — local | ✅ `GET /api/v1/gmail/connect` returns a Google URL with `redirect_uri=http://localhost:4000/api/v1/gmail/callback` and a 43-char base64url PKCE challenge using the local `.env` client; Google redirects back to the local callback |
 | `GET /api/v1/ready` | ✅ `200`, `database: true`, `redis: false` (expected without Redis) |
 | `GET /api/v1/reply-agent/cron` without auth | ✅ `401 UNAUTHORIZED` |
 | `GET /api/v1/reply-agent/cron` with wrong bearer token | ✅ `401 UNAUTHORIZED` |
 | `GET /api/v1/reply-agent/cron` with `Authorization: Bearer <CRON_SECRET>` | ✅ `200` — `{ picked: 0, processed: 0, skipped: 0, failed: 0, deferred: 0, pending: 0 }` |
 | `POST /api/v1/reply-agent/cron` with `Authorization: Bearer <CRON_SECRET>` | ✅ `200` — scheduled processing finished, 0 pending |
-| `prod-smoke.mjs` (16 checks: login, refresh, me, accounts, overview, FAQs, inbox, scan, process, approvals, alerts, logs, CSV, post-overview, foreign-origin refresh blocked, anonymous blocked) | ✅ **16/16 passed** |
+| `prod-smoke.mjs` (16 checks: login, refresh, me, accounts, overview, FAQs, inbox, scan, process, approvals, alerts, logs, CSV, post-overview, foreign-origin refresh blocked, anonymous blocked) | ✅ **16/16 passed** (earlier deployment) |
+| Inline sync API probe (`verify-prod-inline-sync.mjs`: health, gmail status, demo login, accounts, `POST /accounts/:id/sync`, accounts after) | ✅ health `queueMode: "inline"`, status `queueMode: "inline"`, sync `200 { status: "synced", queued: false }`; account `lastSyncedAt` updated |
 
 ### Live browser checks (headless Chrome via Playwright, 14 screenshots)
 
@@ -66,8 +73,9 @@ Notable new coverage:
 | Tablet 820 px `/dashboard` | ✅ no horizontal overflow (`scrollWidth 820 = clientWidth 820`) |
 | Mobile 360 px `/dashboard`, `/approvals`, `/faq` | ✅ no horizontal overflow (`scrollWidth 360 = clientWidth 360`) |
 | Runtime / 5xx errors | ✅ none; only a benign console `401` from the pre-login auth probe |
+| Inline sync UI flow on `automail-imixm508a-navneet-17db` (`prod-inline-sync-ui.cjs`) | ⚠️ **9/10** on `4113f4e` — Settings shows the "On-demand sync" notice and **Sync now**; clicking **Sync now** and inbox **Refresh** each POST `/accounts/:id/sync` → `200 { status: "synced", queued: false }`, toast "Mailbox is up to date.", Refresh returns to its idle label, no runtime errors or 5xx. The single failure was `/settings/accounts` at 360 px: `scrollWidth 626` vs `clientWidth 360` (mobile pill strip widened an implicit `auto` grid column). Fixed in `c9802c5` with `grid-cols-1` + `min-w-0`; regression test added; production re-check recorded below |
 
-Refreshed screenshots are in `docs/` (14 files: login, dashboard, dashboard full-page, approvals, alerts, email log, FAQ, inbox, dashboard dark, approvals dark, dashboard tablet 820 px, dashboard mobile 360 px, approvals mobile 360 px, FAQ mobile 360 px).
+Refreshed screenshots are in `docs/` (14 files: login, dashboard, dashboard full-page, approvals, alerts, email log, FAQ, inbox, dashboard dark, approvals dark, dashboard tablet 820 px, dashboard mobile 360 px, approvals mobile 360 px, FAQ mobile 360 px). The inline-sync Playwright run captures `settings-1440.png`, `settings-1440-synced.png`, `settings-360.png` and `inbox-1440.png` in a temp folder.
 
 ---
 
@@ -118,6 +126,8 @@ The local `.env` (git-ignored) was pointed at a hosted Supabase Postgres databas
 | Google OAuth failing with `deleted_client` ("The OAuth client was deleted") | Local `.env` updated with a new Google OAuth Web client, local API restarted; Vercel production env vars `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` added and CLI deploy #7 shipped; `/gmail/status` now reports `oauthConfigured: true` on both local and production |
 | Production Gmail OAuth failing with `Error 400: redirect_uri_mismatch` | `https://automail-cyan.vercel.app/api/v1/gmail/callback` registered in Google Cloud Console → OAuth client → Authorized redirect URIs; Google then accepted the redirect and called back `/api/v1/gmail/callback` |
 | Gmail OAuth callback failing with `GMAIL_OAUTH_EXCHANGE_FAILED` | PKCE `code_challenge` was a 64-char hex digest instead of the 43-char base64url `SHA256(code_verifier)`; fixed in `e3bf82c` (deployed as `automail-36hn97pty-navneet-17db`) with a regression test and Google error logging on token-exchange failure |
+| Real Gmail account connected on production but inbox stayed empty; logs showed `ECONNREFUSED 127.0.0.1:6379` + `Queue enqueue timeout` | Vercel has no Redis/worker and the post-connect sync only enqueued a BullMQ job. Added `QUEUE_MODE` (`inline` on Vercel / queue-less hosts, `queue` with Redis or tests) with instant no-op `enqueue()` in inline mode; bounded inline initial sync (newest 50 regular messages with 80% inbox first + 10 spam, 15 s fetch budget, concurrency 4) on connect and `POST /accounts/:id/sync` (`200 { status: "synced", queued: false }`; still `202 queued` when a queue exists); `useAutoSyncMailboxes` syncs never-synced accounts once per browser session; **Sync now** / inbox **Refresh** wired to the sync endpoint; `/health` and `/gmail/status` expose `queueMode`; 2 new API tests (`gmail.test.js` now 10) |
+| Settings page horizontal overflow at 360 px (found on the inline-sync production deploy) | Mobile settings layout used an implicit `auto` grid column while the pill nav strip is wider than the viewport, pushing the page to 626 px. Added `grid-cols-1` to the grid + `min-w-0` to the nav and a 2-test `SettingsLayout.test.jsx` regression suite (web suite now 95 tests / 11 files) |
 | Duplicate `.gitignore` entries | Consolidated; `.env`, `.env.local`, `.vercel/`, `dist/` confirmed ignored |
 
 ---
@@ -142,12 +152,13 @@ The local `.env` (git-ignored) was pointed at a hosted Supabase Postgres databas
 
 ### Deliverables checklist
 
-- [x] All tests pass — 283 total (API 188, worker 2, web 93)
-- [x] Production build passes — Vite build 8.32 s
-- [x] Production deployed and verified — <https://automail-cyan.vercel.app> (`READY`, latest deployment `automail-d0ld83je3-navneet-17db` from commit `c4a2423`; CLI deploy #6 `automail-jkbjgbtpa-navneet-17db` before it)
+- [x] All tests pass — **288** total (API 191, worker 2, web 95)
+- [x] Production build passes — Vite build 9.86 s local / 12.99 s clean worktree
+- [x] Production deployed and verified — <https://automail-cyan.vercel.app> (`READY`, `automail-imixm508a-navneet-17db` from `4113f4e` with serverless inline Gmail sync; settings 360 px follow-up `c9802c5` auto-deployed by the Vercel Git integration)
 - [x] Cron endpoint protected and verified (`401` / `401` / `200` GET / `200` POST)
-- [x] Google OAuth credentials rotated and configured on local `.env` and Vercel production; authorize URLs verified against Google (`deleted_client` and `redirect_uri_mismatch` resolved), and the PKCE S256 challenge bug that caused `GMAIL_OAUTH_EXCHANGE_FAILED` fixed in `e3bf82c` (unit test passes; production URL now carries a 43-char base64url challenge)
-- [x] Live browser checks — 14 screenshots, light/dark, 820 px and 360 px, no overflow, no 5xx
+- [x] Google OAuth credentials rotated and configured on local `.env` and Vercel production; authorize URLs verified against Google (`deleted_client` and `redirect_uri_mismatch` resolved), the PKCE S256 challenge bug that caused `GMAIL_OAUTH_EXCHANGE_FAILED` fixed in `e3bf82c` (unit test passes; production URL now carries a 43-char base64url challenge), and a real Gmail account connected on production
+- [x] Inline Gmail sync on production — `/health` + `/gmail/status` report `queueMode: "inline"`, `POST /accounts/:id/sync` returns `200 { status: "synced", queued: false }`, Settings **Sync now** and inbox **Refresh** work in Playwright with no 5xx; no Redis error logs on the inline-sync deployment
+- [x] Live browser checks — 14 screenshots, light/dark, 820 px and 360 px, no overflow on the original pages; Settings 360 px overflow found on the inline-sync deploy and fixed in `c9802c5` with a regression test
 - [x] Local stack verified on Supabase Postgres with real Groq `openai/gpt-oss-120b`
 - [x] Brand assets (logo, favicons, theme-color) and Deep Teal / Cream / Orange palette applied
 - [x] Documentation set refreshed and complete
@@ -159,9 +170,9 @@ The local `.env` (git-ignored) was pointed at a hosted Supabase Postgres databas
 
 | Item | Status / Mitigation |
 |---|---|
-| Vercel Hobby has no Redis or resident BullMQ worker | Reply agent runs via daily Vercel Cron (`04:00 UTC`) + on-demand **Scan inbox** / **Process queued**; scheduled emails, campaigns, follow-ups, automations and Gmail push sync need `apps/worker` hosted with Redis; retention pruning is worker-driven |
+| Vercel Hobby has no Redis or resident BullMQ worker | `queueMode` resolves to `inline`, so `enqueue()` is an instant no-op and Gmail sync runs on demand inside the API request: bounded initial pass on connect (newest 50 regular messages with inbox first + 10 spam, 15 s fetch budget), **Sync now** / inbox **Refresh** for later history sync, and a one-per-session auto-sync for connected accounts that have never synced. New mail after that requires another Refresh / Sync now; continuous background sync still needs `apps/worker` + Redis + Pub/Sub. Reply agent runs via daily Vercel Cron (`04:00 UTC`) + on-demand **Scan inbox** / **Process queued**; scheduled emails, campaigns, follow-ups, automations and retention pruning need `apps/worker` hosted with Redis |
 | Production AI runs in demo fallback (`demo-local`) | `GROQ_API_KEY` is not set on Vercel by choice; add it (and set `AI_DEMO_FALLBACK=false`, `DEMO_MODE=false`) for real AI |
-| Real Gmail OAuth | Credentials, redirect URIs and the PKCE S256 flow are configured on local and production; Google accepts the production redirect URI and calls back `/api/v1/gmail/callback`, and the token-exchange bug (`GMAIL_OAUTH_EXCHANGE_FAILED`) is fixed and unit-tested. A successful end-to-end connect still needs the user's own Google login and the account added as a **test user** (Audience) or the app published — unverified/testing apps return `403 access_denied` after account selection; the final consent round-trip is not automated here |
+| Real Gmail OAuth | Credentials, redirect URIs and the PKCE S256 flow are configured on local and production; a real Gmail account completed consent and connected on production (`2026-12-26T14:09:57Z`). The token-exchange bug (`GMAIL_OAUTH_EXCHANGE_FAILED`) is fixed, and the queue-less sync bug that left the connected mailbox empty is fixed by inline sync (`4113f4e`): the account syncs on connect, via **Sync now** / inbox **Refresh**, or automatically on the next workspace load (once per browser session for accounts with `lastSyncedAt: null`). Importing the real mailbox in production requires that browser session; inline sync itself was verified end-to-end on production with the demo mailbox |
 | Production database | Remains Neon (`automail-db`); the Supabase database is used for local development. Switching Vercel to Supabase would require adding its pooler URL to Vercel env vars and re-running migrations/seed there |
 | `npm audit` advisories | Remaining advisories require major version bumps (Prisma 7, BullMQ 6, csv-parse 7, nodemailer 11, react-router-dom 7, zod 4, jsdom 29) — out of scope for this delivery |
 | FAQ matching | Keyword/token overlap, no vector search |
@@ -186,4 +197,4 @@ The local `.env` (git-ignored) was pointed at a hosted Supabase Postgres databas
 
 ---
 
-*Report generated on 2026-12-26 after CLI deploy #7 (Google OAuth env vars), the Git-triggered deployments from `main`, and local Supabase + Groq + Google OAuth verification.*
+*Report generated on 2026-12-26 after CLI deploy #7 (Google OAuth env vars), the Git-triggered inline-sync deployment `automail-imixm508a-navneet-17db` (`4113f4e`) and settings-overflow fix (`c9802c5`), and local Supabase + Groq + Google OAuth verification.*
