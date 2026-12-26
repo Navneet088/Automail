@@ -21,8 +21,8 @@ export default function SettingsLayout() {
         </p>
       </div>
 
-      <div className="grid items-start gap-5 lg:grid-cols-[248px_minmax(0,1fr)]">
-        <nav aria-label="Settings sections" className="card-surface p-2 lg:sticky lg:top-20">
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[248px_minmax(0,1fr)]">
+        <nav aria-label="Settings sections" className="card-surface min-w-0 p-2 lg:sticky lg:top-20">
           {/* Mobile: horizontally scrollable pills */}
           <ul className="flex gap-1.5 overflow-x-auto pb-0.5 no-scrollbar lg:hidden">
             {SETTINGS_NAV.map((item) => {
