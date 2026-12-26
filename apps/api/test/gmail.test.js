@@ -5,6 +5,9 @@ import crypto from 'node:crypto';
 import { http, prisma, createUser, connectDemo, expectError, closeTestResources } from './helpers/api.js';
 import { encrypt } from '../src/utils/crypto.js';
 import { createPkcePair } from '../src/providers/gmail/oauth.js';
+import { GmailProvider } from '../src/providers/gmail/gmail.provider.js';
+import { env } from '../src/config/env.js';
+import { enqueue } from '../src/config/queues.js';
 
 after(closeTestResources);
 
@@ -22,6 +25,7 @@ describe('Gmail OAuth state handling and account lifecycle', () => {
     assert.equal(res.body.data.oauthConfigured, false);
     assert.equal(res.body.data.demoMode, true);
     assert.equal(res.body.data.pubsubConfigured, false);
+    assert.equal(res.body.data.queueMode, 'queue');
     assert.ok(!/client_secret|clientSecret|refresh/i.test(res.text), 'status must not expose OAuth credentials');
   });
 
@@ -244,5 +248,142 @@ describe('Gmail OAuth state handling and account lifecycle', () => {
     assert.equal(res.status, 202, res.text);
     assert.equal(res.body.data.status, 'queued');
     assert.equal(res.body.data.queued, true);
+  });
+
+  test('inline queue mode skips BullMQ and syncs the account inside the request', async () => {
+    const user = await createUser();
+    // A bare demo-provider account keeps this test fast (no demo mailbox seeding) while still
+    // exercising the real sync service + route end to end.
+    const account = await prisma.connectedAccount.create({
+      data: {
+        userId: user.id,
+        provider: 'gmail',
+        providerAccountId: `demo:${user.id}:inline-sync`,
+        email: 'inline-sync@test.local',
+        encryptedRefreshToken: encrypt(`demo-refresh-${user.id}`),
+        scopes: ['demo:mailbox'],
+        status: 'connected',
+        isDemo: true,
+      },
+    });
+    const previousMode = env.queueMode;
+    env.queueMode = 'inline';
+    try {
+      const status = await http().get('/api/v1/gmail/status');
+      assert.equal(status.body.data.queueMode, 'inline');
+
+      const startedAt = Date.now();
+      const job = await enqueue('gmail-sync', 'sync-account', { accountId: account.id });
+      assert.equal(job, null, 'inline mode must not enqueue BullMQ jobs');
+      assert.ok(Date.now() - startedAt < 1000, 'inline enqueue returns immediately without touching Redis');
+
+      const res = await http().post(`/api/v1/accounts/${account.id}/sync`).set(user.auth);
+      assert.equal(res.status, 200, res.text);
+      assert.equal(res.body.data.status, 'synced');
+      assert.equal(res.body.data.queued, false);
+      assert.equal(res.body.data.mode, 'initial');
+      assert.ok(res.body.data.lastSyncedAt, 'sync response reports lastSyncedAt');
+
+      const stored = await prisma.connectedAccount.findUnique({ where: { id: account.id } });
+      assert.ok(stored.lastSyncedAt, 'account lastSyncedAt is updated');
+      assert.ok(stored.syncCursor, 'account cursor is stored for later history sync');
+
+      // A second inline sync uses incremental history mode rather than repeating the initial pass.
+      const second = await http().post(`/api/v1/accounts/${account.id}/sync`).set(user.auth);
+      assert.equal(second.status, 200, second.text);
+      assert.equal(second.body.data.status, 'synced');
+      assert.equal(second.body.data.mode, 'history');
+    } finally {
+      env.queueMode = previousMode;
+    }
+  });
+
+  test('Gmail initial sync honours the bounded inline window (inbox first, spam cap)', async () => {
+    const { google } = await import('googleapis');
+    const provider = new GmailProvider();
+    const calls = { list: [], get: [] };
+    const makeMsg = (id) => ({
+      id,
+      threadId: `thread-${id}`,
+      labelIds: ['INBOX'],
+      internalDate: '1700000000000',
+      snippet: `snippet ${id}`,
+      payload: {
+        mimeType: 'text/plain',
+        headers: [
+          { name: 'From', value: `Sender ${id} <sender-${id}@example.com>` },
+          { name: 'To', value: 'me@example.com' },
+          { name: 'Subject', value: `Subject ${id}` },
+        ],
+        body: { data: Buffer.from(`Body ${id}`).toString('base64url') },
+      },
+    });
+    const fakeGmail = {
+      users: {
+        getProfile: async () => ({ data: { emailAddress: 'me@example.com', historyId: '4242' } }),
+        labels: {
+          list: async () => ({
+            data: {
+              labels: [
+                { id: 'INBOX', name: 'INBOX', type: 'system' },
+                { id: 'Label_1', name: 'Clients', type: 'user' },
+              ],
+            },
+          }),
+        },
+        messages: {
+          list: async (params) => {
+            calls.list.push(params);
+            if (params.q === 'in:inbox') {
+              return { data: { messages: Array.from({ length: 12 }, (_, i) => ({ id: `in${i}` })) } };
+            }
+            if (params.q === 'in:spam') {
+              return { data: { messages: Array.from({ length: 5 }, (_, i) => ({ id: `sp${i}` })) } };
+            }
+            return { data: { messages: Array.from({ length: 10 }, (_, i) => ({ id: `other${i}` })) } };
+          },
+          get: async ({ id }) => {
+            calls.get.push(id);
+            return { data: makeMsg(id) };
+          },
+        },
+      },
+    };
+    const originalGmail = google.gmail;
+    const previousClientId = env.googleClientId;
+    const previousClientSecret = env.googleClientSecret;
+    google.gmail = () => fakeGmail;
+    env.googleClientId = 'test-client-id';
+    env.googleClientSecret = 'test-client-secret';
+    try {
+      const account = { id: 'acct-test', email: 'me@example.com', encryptedRefreshToken: encrypt('fake-refresh-token') };
+      const result = await provider.syncInitial(account, {
+        maxMessages: 10,
+        maxSpamMessages: 2,
+        inboxFirst: true,
+        timeBudgetMs: 5000,
+      });
+      assert.equal(result.cursor, '4242');
+      assert.equal(result.skipped, 0);
+      assert.equal(result.labels.length, 2);
+
+      const inboxList = calls.list.find((c) => c.q === 'in:inbox');
+      assert.ok(inboxList, 'inbox is listed first for inline sync');
+      assert.equal(inboxList.maxResults, 8, '80% of the message budget is reserved for newest inbox mail');
+      const otherList = calls.list.find((c) => c.q === '-in:spam -in:chat -in:inbox');
+      assert.equal(otherList.maxResults, 2, 'remaining budget goes to recent non-inbox mail');
+      const spamList = calls.list.find((c) => c.q === 'in:spam');
+      assert.equal(spamList.maxResults, 2, 'spam is capped separately');
+
+      assert.equal(calls.get.length, 12, '10 regular + 2 spam messages are fetched');
+      assert.equal(result.messages.length, 12);
+      assert.ok(calls.get.includes('in0') && calls.get.includes('sp0'), 'inbox and spam messages are included');
+      assert.ok(!calls.get.includes('in8'), 'inbox messages beyond the cap are not fetched');
+      assert.ok(!calls.get.includes('other2'), 'regular messages beyond the cap are not fetched');
+    } finally {
+      google.gmail = originalGmail;
+      env.googleClientId = previousClientId;
+      env.googleClientSecret = previousClientSecret;
+    }
   });
 });

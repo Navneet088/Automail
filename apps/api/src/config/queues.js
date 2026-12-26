@@ -1,5 +1,5 @@
 import { Queue, UnrecoverableError } from 'bullmq';
-import { env } from '../config/env.js';
+import { env, queuesAvailable } from '../config/env.js';
 import { bullConnection } from '../config/redis.js';
 import { logger } from '../config/logger.js';
 
@@ -29,10 +29,12 @@ export function getQueue(name) {
 
 /**
  * Durable outbox-friendly enqueue: DB state is written first by callers.
- * If Redis is unavailable, the enqueue returns null and the worker reconciler
- * picks the pending database record up later.
+ * In queue-less "inline" mode (Vercel) no Redis connection is opened at all and null is
+ * returned immediately; callers run supported work inline or keep durable DB state for the
+ * reconciler. If a configured Redis is unreachable, enqueue fails fast with null as well.
  */
 export async function enqueue(queueName, jobName, data, options = {}) {
+  if (!queuesAvailable()) return null;
   if (env.isTest) {
     return { id: `test-${jobName}-${Date.now()}`, testMode: true, data };
   }

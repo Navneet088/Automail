@@ -6,7 +6,7 @@ import { requireAuth, requireVerified } from '../../middleware/auth.js';
 import { success } from '../../utils/response.js';
 import { AppError } from '../../utils/errors.js';
 import * as accountsService from './accounts.service.js';
-import { requestAccountSync, enqueueAccountSync } from './sync.service.js';
+import { requestAccountSync } from './sync.service.js';
 import { prisma } from '../../config/prisma.js';
 
 // Mounted at /api/v1/gmail
@@ -36,6 +36,7 @@ gmailRouter.get('/status', async (_req, res) => {
     oauthConfigured: Boolean(env.googleClientId && env.googleClientSecret),
     demoMode: env.demoMode,
     pubsubConfigured: Boolean(env.googlePubsubTopic),
+    queueMode: env.queueMode,
   });
 });
 
@@ -66,7 +67,13 @@ accountsRouter.get('/:id/labels', validate(idParamSchema, 'params'), async (req,
 
 accountsRouter.post('/:id/sync', validate(idParamSchema, 'params'), async (req, res) => {
   const result = await requestAccountSync(req.user.id, req.valid.params.id);
-  return success(res, result, { status: 202, message: 'Mailbox sync queued' });
+  const queued = result.status === 'queued';
+  return success(res, result, {
+    status: queued ? 202 : 200,
+    message: queued
+      ? 'Mailbox sync queued'
+      : `Mailbox synced — ${result.created} new message${result.created === 1 ? '' : 's'}`,
+  });
 });
 
 accountsRouter.delete('/:id', validate(idParamSchema, 'params'), async (req, res) => {

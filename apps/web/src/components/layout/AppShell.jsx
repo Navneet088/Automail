@@ -3,6 +3,7 @@ import { Outlet } from 'react-router-dom';
 import { Menu, SquarePen } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { emailsApi, replyAgentApi } from '@/lib/endpoints.js';
+import { useAutoSyncMailboxes } from '@/hooks/use-auto-sync-mailboxes.js';
 import { useBrowserAlertBridge } from '@/hooks/use-browser-alerts.js';
 import { useComposeStore } from '@/store/compose.js';
 import { SidebarContent } from './Sidebar.jsx';
@@ -40,6 +41,7 @@ export default function AppShell() {
     refetchInterval: 30_000,
   });
   useBrowserAlertBridge(replyAgentQuery.data?.recentAlerts);
+  useAutoSyncMailboxes();
 
   const agentCounts = replyAgentQuery.data?.counts;
   const counts = {

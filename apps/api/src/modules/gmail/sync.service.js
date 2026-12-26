@@ -1,10 +1,19 @@
 import { prisma } from '../../config/prisma.js';
 import { logger } from '../../config/logger.js';
-import { env } from '../../config/env.js';
+import { env, queuesAvailable } from '../../config/env.js';
 import { AppError, conflict, notFound } from '../../utils/errors.js';
 import { getEmailProvider } from '../../providers/email-provider.js';
 import { QUEUE_NAMES } from '@automail/shared';
 import { enqueue } from '../../config/queues.js';
+
+// Bounded first pass for queue-less deployments (Vercel): newest inbox mail first, plus a few
+// recent other messages and spam, capped so connect/sync finishes inside the 60 s function limit.
+export const INLINE_INITIAL_SYNC_OPTIONS = Object.freeze({
+  maxMessages: 50,
+  maxSpamMessages: 10,
+  inboxFirst: true,
+  timeBudgetMs: 15_000,
+});
 
 /** Upsert labels returned by a provider into EmailLabel records. */
 export async function storeProviderLabels(accountId, labels = []) {
@@ -229,7 +238,7 @@ export async function renewExpiringWatches() {
  * Synchronize a connected account: initial full window or incremental history sync.
  * Handles expired cursors by safely resyncing.
  */
-export async function syncAccount(accountId, { mode = 'auto' } = {}) {
+export async function syncAccount(accountId, { mode = 'auto', inline = false } = {}) {
   const account = await prisma.connectedAccount.findUnique({ where: { id: accountId } });
   if (!account) throw notFound('Connected account');
   if (account.status === 'disconnected') {
@@ -240,7 +249,7 @@ export async function syncAccount(accountId, { mode = 'auto' } = {}) {
 
   try {
     if (effectiveMode === 'initial') {
-      const result = await provider.syncInitial(account);
+      const result = await provider.syncInitial(account, inline ? INLINE_INITIAL_SYNC_OPTIONS : {});
       await storeProviderLabels(account.id, result.labels || []);
       let stored = 0;
       const replyCandidates = [];
@@ -264,12 +273,23 @@ export async function syncAccount(accountId, { mode = 'auto' } = {}) {
       // The AI reply agent watches recent inbound mail (incl. spam) — capped so an initial
       // backfill can never flood the approvals queue.
       const replyLogs = await registerReplyCandidates(account, replyCandidates, { maxAgeDays: 7, limit: 25 });
-      return { mode: 'initial', processed: result.messages?.length || 0, created: stored, deleted: 0, fullResync: false, replyLogs };
+      if (result.skipped) {
+        logger.warn({ accountId: account.id, skipped: result.skipped }, 'initial sync reached its time budget; older messages were skipped');
+      }
+      return {
+        mode: 'initial',
+        processed: result.messages?.length || 0,
+        created: stored,
+        deleted: 0,
+        fullResync: false,
+        replyLogs,
+        skipped: result.skipped || 0,
+      };
     }
 
     const result = await provider.syncChanges(account, account.syncCursor);
     if (result.fullResyncRequired) {
-      const full = await syncAccount(accountId, { mode: 'initial' });
+      const full = await syncAccount(accountId, { mode: 'initial', inline });
       return { ...full, fullResync: true };
     }
 
@@ -335,6 +355,26 @@ export async function requestAccountSync(userId, accountId) {
   if (account.status !== 'connected') {
     throw new AppError(409, 'ACCOUNT_NOT_CONNECTED', 'Reconnect this Gmail account before syncing.');
   }
-  const job = await enqueueAccountSync(account, { mode: 'auto' });
-  return { id: account.id, status: 'queued', queued: Boolean(job) };
+  if (queuesAvailable()) {
+    const job = await enqueueAccountSync(account, { mode: 'auto' });
+    if (job) return { id: account.id, status: 'queued', queued: true };
+    logger.warn({ accountId: account.id }, 'sync queue unavailable; running Gmail sync inline instead');
+  }
+  const startedAt = Date.now();
+  const result = await syncAccount(account.id, { mode: 'auto', inline: true });
+  const updated = await prisma.connectedAccount.findUnique({
+    where: { id: account.id },
+    select: { lastSyncedAt: true },
+  });
+  return {
+    id: account.id,
+    status: 'synced',
+    queued: false,
+    mode: result.mode,
+    processed: result.processed,
+    created: result.created,
+    deleted: result.deleted,
+    durationMs: Date.now() - startedAt,
+    lastSyncedAt: updated?.lastSyncedAt || null,
+  };
 }

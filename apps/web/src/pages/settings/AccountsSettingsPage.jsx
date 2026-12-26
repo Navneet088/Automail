@@ -362,10 +362,12 @@ export default function AccountsSettingsPage() {
     const errorCode = searchParams.get('error');
     if (!connected && !errorCode) return;
     if (connected) {
-      toast.success('Gmail account connected — initial sync has been queued');
+      toast.success('Gmail account connected');
       queryClient.invalidateQueries({ queryKey: ['accounts'] });
       queryClient.invalidateQueries({ queryKey: ['emails'] });
       queryClient.invalidateQueries({ queryKey: ['counts'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['reply-agent'] });
     }
     if (errorCode) {
       toast.error(OAUTH_ERRORS[errorCode] || `Connecting Gmail failed (${errorCode}).`);
@@ -397,15 +399,30 @@ export default function AccountsSettingsPage() {
     mutationFn: async (id) => (await accountsApi.sync(id)).data,
     onMutate: (id) => setSyncingId(id),
     onSuccess: (data) => {
-      toast.success(data?.queued
-        ? 'Sync queued — new messages will appear in your mailbox shortly.'
-        : 'Sync requested. If the background worker is offline, try again once it is running.');
+      if (data?.queued) {
+        toast.success('Sync queued — new messages will appear in your mailbox shortly.');
+      } else if (data?.status === 'synced') {
+        const created = Number(data.created) || 0;
+        toast.success(
+          data.mode === 'initial'
+            ? `Inbox synced — ${created} message${created === 1 ? '' : 's'} imported.`
+            : created > 0
+              ? `Synced — ${created} new message${created === 1 ? '' : 's'}.`
+              : 'Mailbox is up to date.',
+        );
+      } else {
+        toast.success('Sync requested.');
+      }
       queryClient.invalidateQueries({ queryKey: ['accounts'] });
       queryClient.invalidateQueries({ queryKey: ['emails'] });
       queryClient.invalidateQueries({ queryKey: ['counts'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['reply-agent'] });
     },
-    onError: (err) => toast.error(getErrorMessage(err, 'Could not queue a sync.')),
+    onError: (err) => {
+      queryClient.invalidateQueries({ queryKey: ['accounts'] });
+      toast.error(getErrorMessage(err, 'Could not sync the mailbox. Please try again.'));
+    },
     onSettled: () => setSyncingId(null),
   });
 
@@ -438,7 +455,7 @@ export default function AccountsSettingsPage() {
           <div>
             <CardTitle className="flex items-center gap-2"><Mail className="h-4 w-4 text-primary" /> Gmail connections</CardTitle>
             <CardDescription className="mt-0.5">
-              AutoMail supports Gmail only. {connectedCount > 0 ? `${connectedCount} connected mailbox${connectedCount === 1 ? '' : 'es'} currently sync and send.` : 'Connect a demo mailbox or a real Gmail account to get started.'}
+              AutoMail supports Gmail only. {connectedCount > 0 ? `${connectedCount} connected mailbox${connectedCount === 1 ? '' : 'es'} ready to sync and send.` : 'Connect a demo mailbox or a real Gmail account to get started.'}
             </CardDescription>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -497,7 +514,7 @@ export default function AccountsSettingsPage() {
                     badge: status.pubsubConfigured ? 'Ready' : 'Polling fallback',
                     text: status.pubsubConfigured
                       ? 'Google Pub/Sub push notifications deliver new mail in near real time, with history resync.'
-                      : 'GOOGLE_PUBSUB_TOPIC is not set, so AutoMail relies on manual and scheduled sync instead.',
+                      : 'GOOGLE_PUBSUB_TOPIC is not set, so new mail arrives through Sync now and inbox Refresh instead of real-time push.',
                   }}
                 />
                 <StatusPill
@@ -513,6 +530,15 @@ export default function AccountsSettingsPage() {
                   }}
                 />
               </div>
+              {status.queueMode === 'inline' && (
+                <p className="flex items-start gap-2 rounded-xl border border-border bg-muted/30 px-3.5 py-3 text-xs leading-relaxed text-muted-foreground">
+                  <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
+                  <span>
+                    <span className="font-semibold text-foreground">On-demand sync:</span> no background worker is running on this server, so Gmail is checked when you connect an account or press{' '}
+                    <span className="font-medium text-foreground">Sync now</span> (or <span className="font-medium text-foreground">Refresh</span> in the inbox).
+                  </span>
+                </p>
+              )}
               {!status.oauthConfigured && (
                 <div className="rounded-xl border border-border bg-muted/30 px-3.5 py-3 text-xs leading-relaxed text-muted-foreground">
                   <p className="flex items-center gap-1.5 font-semibold text-foreground"><Info className="h-3.5 w-3.5 text-primary" /> Enabling real Gmail</p>

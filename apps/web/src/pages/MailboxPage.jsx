@@ -259,6 +259,42 @@ export default function MailboxPage() {
     onError: (err) => toast.error(getErrorMessage(err, 'Could not update the conversation.')),
   });
 
+  // Refresh pulls new mail from Gmail as well as re-reading the local list. On queue-less
+  // deployments (Vercel) the API runs a bounded sync inline before responding.
+  const syncMutation = useMutation({
+    mutationFn: async () => {
+      const targets = accounts.filter((a) => a.status === 'connected' && (!accountId || a.id === accountId));
+      let created = 0;
+      let queued = 0;
+      let synced = 0;
+      for (const account of targets) {
+        const data = (await accountsApi.sync(account.id)).data || {};
+        if (data.queued) queued += 1;
+        else if (data.status === 'synced') {
+          synced += 1;
+          created += Number(data.created) || 0;
+        }
+      }
+      return { targets: targets.length, created, queued, synced };
+    },
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: ['emails'] });
+      queryClient.invalidateQueries({ queryKey: ['counts'] });
+      queryClient.invalidateQueries({ queryKey: ['accounts'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['reply-agent'] });
+      if (result.created > 0) {
+        toast.success(`Synced — ${result.created} new message${result.created === 1 ? '' : 's'}`);
+      } else if (result.queued > 0) {
+        toast.info('Gmail sync queued — new mail will appear shortly.');
+      }
+    },
+    onError: (err) => {
+      queryClient.invalidateQueries({ queryKey: ['accounts'] });
+      toast.error(getErrorMessage(err, 'Could not sync with Gmail. Please try again.'));
+    },
+  });
+
   function selectMessage(m) {
     const next = new URLSearchParams(searchParams);
     next.set('message', m.id);
@@ -399,6 +435,9 @@ export default function MailboxPage() {
   function refresh() {
     listQuery.refetch();
     if (messageId) detailQuery.refetch();
+    if (accounts.some((a) => a.status === 'connected' && (!accountId || a.id === accountId))) {
+      syncMutation.mutate();
+    }
   }
 
   if (!folder) return <Navigate to="/mail/inbox" replace />;
@@ -432,8 +471,16 @@ export default function MailboxPage() {
           <Button variant="outline" size="sm" onClick={() => patchParams({ starred: starredOnly ? undefined : 'true' })} aria-pressed={starredOnly} className={cn(starredOnly && 'border-amber-500/50 bg-amber-500/10 text-amber-700 hover:bg-amber-500/15 dark:text-amber-300')}>
             <Star className={cn('h-3.5 w-3.5', starredOnly && 'fill-current')} /> Starred
           </Button>
-          <Button variant="outline" size="sm" onClick={refresh} aria-label="Refresh conversations">
-            <RefreshCw className={cn('h-3.5 w-3.5', listQuery.isFetching && 'animate-spin')} /> Refresh
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={refresh}
+            disabled={syncMutation.isPending}
+            aria-label="Sync with Gmail and refresh conversations"
+            aria-busy={syncMutation.isPending || listQuery.isFetching}
+          >
+            <RefreshCw className={cn('h-3.5 w-3.5', (listQuery.isFetching || syncMutation.isPending) && 'animate-spin')} />
+            {syncMutation.isPending ? 'Syncing…' : 'Refresh'}
           </Button>
           <Button size="sm" onClick={() => openCompose()} className="hidden sm:inline-flex">
             <Pencil className="h-3.5 w-3.5" /> Compose

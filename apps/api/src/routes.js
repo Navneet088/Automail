@@ -39,6 +39,7 @@ apiRouter.get('/health', (_req, res) => {
       time: new Date().toISOString(),
       features: {
         demoMode: env.demoMode,
+        queueMode: env.queueMode,
         gmailOAuth: Boolean(env.googleClientId && env.googleClientSecret),
         groqAi: groqConfigured(),
         aiDemoFallback: env.aiDemoFallback,

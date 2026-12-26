@@ -1,12 +1,12 @@
 import { prisma } from '../../config/prisma.js';
-import { env, gmailOAuthConfigured } from '../../config/env.js';
+import { env, gmailOAuthConfigured, queuesAvailable } from '../../config/env.js';
 import { logger } from '../../config/logger.js';
 import { AppError, badRequest, conflict, forbidden, notFound } from '../../utils/errors.js';
 import { encrypt, decrypt, sha256 } from '../../utils/crypto.js';
 import { writeAudit } from '../../utils/audit.js';
 import { buildAuthorizationUrl, exchangeCode, fetchGoogleUser } from '../../providers/gmail/oauth.js';
 import { getEmailProvider } from '../../providers/email-provider.js';
-import { enqueueAccountSync } from './sync.service.js';
+import { enqueueAccountSync, syncAccount } from './sync.service.js';
 import { seedDemoMailbox } from './demo.seed.js';
 
 export function sanitizeAccount(account, extra = {}) {
@@ -176,8 +176,30 @@ export async function handleGmailCallback({ code, state, error }) {
     metadata: { provider: 'gmail', email: account.email },
   });
 
-  await enqueueAccountSync(account, { mode: 'initial' });
-  return { account: sanitizeAccount(account), userId: record.userId };
+  // Populate the inbox immediately. With a worker/queue the initial job runs in the background;
+  // on queue-less deployments (Vercel) run a bounded initial sync inside this request. A sync
+  // failure must never turn a successful Google connection into an OAuth error.
+  try {
+    let queued = false;
+    if (queuesAvailable()) {
+      queued = Boolean(await enqueueAccountSync(account, { mode: 'initial' }));
+    }
+    if (!queued) {
+      const sync = await syncAccount(account.id, { mode: 'initial', inline: true });
+      logger.info(
+        { accountId: account.id, mode: sync.mode, processed: sync.processed, created: sync.created },
+        'initial Gmail sync finished during connect',
+      );
+    }
+  } catch (err) {
+    logger.warn(
+      { accountId: account.id, err: String(err?.message || err).slice(0, 300) },
+      'initial Gmail sync after connect failed',
+    );
+  }
+
+  const fresh = await prisma.connectedAccount.findUnique({ where: { id: account.id } });
+  return { account: sanitizeAccount(fresh || account), userId: record.userId };
 }
 
 export async function connectDemoAccount(userId, input = {}) {

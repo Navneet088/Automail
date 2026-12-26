@@ -37,6 +37,16 @@ export const env = {
 
   databaseUrl: process.env.DATABASE_URL,
   redisUrl: process.env.REDIS_URL || 'redis://localhost:6379',
+  // "queue": BullMQ + resident worker (default when REDIS_URL is set outside serverless/tests).
+  // "inline": no Redis/worker (default on Vercel) — enqueue is a no-op, jobs stay in durable DB
+  // state, and Gmail sync runs inside the API request instead of being queued.
+  queueMode: (() => {
+    const explicit = String(process.env.QUEUE_MODE || '').trim().toLowerCase();
+    if (explicit === 'inline' || explicit === 'queue') return explicit;
+    if (process.env.NODE_ENV === 'test') return 'queue';
+    if (process.env.VERCEL) return 'inline';
+    return process.env.REDIS_URL ? 'queue' : 'inline';
+  })(),
 
   accessTokenSecret: process.env.ACCESS_TOKEN_SECRET,
   accessTokenTtl: process.env.ACCESS_TOKEN_TTL || '15m',
@@ -91,6 +101,11 @@ export function assertRuntimeConfig() {
   if (keyBuffer.length !== 32) {
     throw new Error('TOKEN_ENCRYPTION_KEY must decode to exactly 32 bytes (64 hex chars or base64)');
   }
+}
+
+/** True when BullMQ jobs can be handed to a resident worker; false in serverless "inline" mode. */
+export function queuesAvailable() {
+  return env.queueMode === 'queue';
 }
 
 export function gmailOAuthConfigured() {

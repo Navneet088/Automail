@@ -197,7 +197,21 @@ export class GmailProvider {
     });
   }
 
-  async syncInitial(account) {
+  /**
+   * Initial sync window. Defaults mirror the worker backfill (newest 300 regular messages +
+   * 50 spam). Queue-less serverless calls pass a smaller window (`inboxFirst`, `maxMessages`,
+   * `maxSpamMessages`, `timeBudgetMs`) so the first sync fits inside the function time limit.
+   */
+  async syncInitial(account, options = {}) {
+    const toLimit = (value, fallback) => {
+      const n = Number(value);
+      return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fallback;
+    };
+    const maxMessages = toLimit(options.maxMessages, 300);
+    const maxSpamMessages = toLimit(options.maxSpamMessages, 50);
+    const inboxFirst = Boolean(options.inboxFirst);
+    const timeBudgetMs = toLimit(options.timeBudgetMs, 0);
+
     return withGmail(account, async (gmail) => {
       const profile = (await gmail.users.getProfile({ userId: 'me' })).data;
       const labelsRes = await gmail.users.labels.list({ userId: 'me' });
@@ -209,32 +223,67 @@ export class GmailProvider {
       }));
 
       const idSet = new Set();
-      let pageToken;
-      // Initial window: most recent 300 messages from the regular mailbox. Older mail stays in
-      // Gmail and arrives through history sync / search-on-demand in future releases.
-      for (let page = 0; page < 3; page += 1) {
-        const res = await gmail.users.messages.list({
+      const remaining = () => Math.max(0, maxMessages - idSet.size);
+      const addIds = (messages, limit) => {
+        for (const m of (messages || []).slice(0, Math.max(0, limit))) if (m.id) idSet.add(m.id);
+      };
+
+      if (inboxFirst && remaining() > 0) {
+        // Inline first pass: fill the Inbox with its newest mail first, then recent other mail.
+        const inboxCap = Math.min(remaining(), Math.max(1, Math.ceil(maxMessages * 0.8)));
+        const inboxRes = await gmail.users.messages.list({
           userId: 'me',
-          maxResults: 100,
-          pageToken,
-          q: '-in:spam -in:chat',
+          maxResults: Math.min(100, inboxCap),
+          q: 'in:inbox',
           includeSpamTrash: true,
         });
-        for (const m of res.data.messages || []) if (m.id) idSet.add(m.id);
-        pageToken = res.data.nextPageToken;
-        if (!pageToken) break;
+        addIds(inboxRes.data.messages, inboxCap);
+        if (remaining() > 0) {
+          const otherRes = await gmail.users.messages.list({
+            userId: 'me',
+            maxResults: Math.min(100, remaining()),
+            q: '-in:spam -in:chat -in:inbox',
+            includeSpamTrash: true,
+          });
+          addIds(otherRes.data.messages, remaining());
+        }
+      } else {
+        let pageToken;
+        // Initial window: most recent regular-mailbox messages, newest first. Older mail stays in
+        // Gmail and arrives through history sync / search-on-demand in future releases.
+        for (let page = 0; page < 3 && remaining() > 0; page += 1) {
+          const res = await gmail.users.messages.list({
+            userId: 'me',
+            maxResults: Math.min(100, remaining()),
+            pageToken,
+            q: '-in:spam -in:chat',
+            includeSpamTrash: true,
+          });
+          addIds(res.data.messages, remaining());
+          pageToken = res.data.nextPageToken;
+          if (!pageToken) break;
+        }
       }
-      // The AI reply agent also watches the Spam folder, so pull the most recent spam separately.
-      const spamRes = await gmail.users.messages.list({
-        userId: 'me',
-        maxResults: 50,
-        q: 'in:spam',
-        includeSpamTrash: true,
-      });
-      for (const m of spamRes.data.messages || []) if (m.id) idSet.add(m.id);
-      const ids = [...idSet];
 
+      // The AI reply agent also watches the Spam folder, so pull the most recent spam separately.
+      if (maxSpamMessages > 0) {
+        const spamRes = await gmail.users.messages.list({
+          userId: 'me',
+          maxResults: Math.min(50, maxSpamMessages),
+          q: 'in:spam',
+          includeSpamTrash: true,
+        });
+        addIds(spamRes.data.messages, maxSpamMessages);
+      }
+
+      const ids = [...idSet];
+      const deadline = timeBudgetMs > 0 ? Date.now() + timeBudgetMs : null;
+      let skipped = 0;
       const fetched = await mapLimit(ids, 4, async (id) => {
+        if (deadline && Date.now() > deadline) {
+          skipped += 1;
+          return null;
+        }
         try {
           const res = await gmail.users.messages.get({ userId: 'me', id, format: 'full' });
           return mapGmailMessage(res.data, account.email);
@@ -245,7 +294,7 @@ export class GmailProvider {
         }
       });
 
-      return { cursor: String(profile.historyId), labels, messages: fetched.filter(Boolean) };
+      return { cursor: String(profile.historyId), labels, messages: fetched.filter(Boolean), skipped };
     });
   }
 
@@ -296,8 +345,8 @@ export class GmailProvider {
       }
 
       const changedMessages = [];
-      for (const id of affectedIds) {
-        if (deletedIds.has(id)) continue;
+      const toFetch = [...affectedIds].filter((id) => !deletedIds.has(id));
+      await mapLimit(toFetch, 4, async (id) => {
         try {
           const res = await gmail.users.messages.get({ userId: 'me', id, format: 'full' });
           changedMessages.push(mapGmailMessage(res.data, account.email));
@@ -306,7 +355,7 @@ export class GmailProvider {
           if (mapped.providerStatus === 404) deletedIds.add(id);
           else throw mapped;
         }
-      }
+      });
 
       const profile = (await gmail.users.getProfile({ userId: 'me' })).data;
       return {
