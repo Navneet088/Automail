@@ -33,7 +33,7 @@ Notable new coverage:
 | Item | Value |
 |---|---|
 | Production URL | <https://automail-cyan.vercel.app> |
-| Latest deployment | `automail-jkbjgbtpa-navneet-17db.vercel.app` — `readyState: READY`, aliased to production |
+| Latest deployment | `automail-d0ld83je3-navneet-17db.vercel.app` — auto-built from `main` commit `c4a2423` (`READY`, aliased to production, re-verified 16/16 smoke + cron `401`/`200`); supersedes CLI deploy #6 `automail-jkbjgbtpa-navneet-17db` |
 | Topology | Static Vite SPA (`apps/web/dist`) + serverless Express function `api/index.js` + Neon Postgres |
 | Scheduler | Vercel Cron `0 4 * * *` → `GET /api/v1/reply-agent/cron`, protected by `CRON_SECRET` |
 | AI mode | Deterministic demo fallback (`DEMO_MODE=true`, `AI_DEMO_FALLBACK=true`; no `GROQ_API_KEY` on Vercel) |
@@ -137,7 +137,7 @@ The local `.env` (git-ignored) was pointed at a hosted Supabase Postgres databas
 
 - [x] All tests pass — 283 total (API 188, worker 2, web 93)
 - [x] Production build passes — Vite build 8.32 s
-- [x] Production deployed and verified — <https://automail-cyan.vercel.app> (deploy #6, `READY`)
+- [x] Production deployed and verified — <https://automail-cyan.vercel.app> (`READY`, latest deployment `automail-d0ld83je3-navneet-17db` from commit `c4a2423`; CLI deploy #6 `automail-jkbjgbtpa-navneet-17db` before it)
 - [x] Cron endpoint protected and verified (`401` / `401` / `200` GET / `200` POST)
 - [x] Live browser checks — 14 screenshots, light/dark, 820 px and 360 px, no overflow, no 5xx
 - [x] Local stack verified on Supabase Postgres with real Groq `openai/gpt-oss-120b`
@@ -178,4 +178,4 @@ The local `.env` (git-ignored) was pointed at a hosted Supabase Postgres databas
 
 ---
 
-*Report generated on 2026-12-26 after deploy #6 and local Supabase + Groq verification.*
+*Report generated on 2026-12-26 after deploy #6, the Git-triggered deployment from commit `c4a2423`, and local Supabase + Groq verification.*

@@ -4,7 +4,7 @@ All notable changes to AutoMail are documented in this file. The format follows 
 
 ## [1.1.0] — 2026-12-26
 
-Production deployment at <https://automail-cyan.vercel.app> (deploy `automail-jkbjgbtpa-navneet-17db`, `READY`). Automated tests: **283** (API 188 / 40 suites, worker 2, web 93).
+Production deployment at <https://automail-cyan.vercel.app> (`READY`; latest Git-triggered build `automail-d0ld83je3-navneet-17db` from commit `c4a2423`, following CLI deploy #6 `automail-jkbjgbtpa-navneet-17db`). Automated tests: **283** (API 188 / 40 suites, worker 2, web 93).
 
 ### Added
 
